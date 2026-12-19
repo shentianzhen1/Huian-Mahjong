@@ -13,7 +13,8 @@ def apply_replay_references(resources, manifest_path):
     adapted = with_private_hand_packet(resources, path)
     adapted = with_local_meld_trial(adapted)
     return adapted, {
-        'version': manifest.get('version'), 'count': len(manifest['rows']),
+        'version': manifest.get('version') or manifest.get('packet_version') or path.name,
+        'count': len(manifest['rows']),
         'manifest_sha256': hashlib.sha256(raw).hexdigest(),
         'training_review': adapted.get('experimental_training_review'),
         'geometry_policy': 'local_dark_meld_trial',

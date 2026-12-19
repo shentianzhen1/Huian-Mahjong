@@ -87,6 +87,8 @@ def with_private_hand_packet(resources, manifest_path):
     from workspace.vision.tiles_v0_1.template_classifier import _feature
     path = Path(manifest_path)
     manifest = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("rows"), list) or not manifest["rows"]:
+        raise ValueError("参考素材清单至少需要一张牌面图片。")
     review_path = _packet_training_review(resources, manifest, path)
     if review_path is not None:
         from .experimental_training_review import with_reviewed_training_exclusions
