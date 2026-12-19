@@ -1105,6 +1105,11 @@ class HintAlphaApp(tk.Tk):
                 )
                 source = result["source"]
                 self._set_video_source_status(source)
+                used_reference = source.get("reference_packet")
+                if used_reference:
+                    label = f"{used_reference['version']} · {used_reference['count']} 张"
+                    status = self.video_test_auto_status.get()
+                    self.video_test_auto_status.set(f"{status} · 素材 {label}")
                 runtime = result["runtime"]
                 gold_votes = runtime.get("gold_tile_votes") or {}
                 missing_gold = runtime.get("missing_concealed_gold_candidate_windows") or {}

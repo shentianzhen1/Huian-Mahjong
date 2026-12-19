@@ -17,6 +17,8 @@ from pathlib import Path
 import time
 from types import SimpleNamespace
 
+from huian.version import PROJECT_VERSION
+
 from .replay_smoke import _primary_advice_blocker, evaluate_burst, sha256, summarize_windows
 from .runtime_pipeline import confirmed_public_hand_boundary, public_hand_boundary_pending
 
@@ -507,9 +509,12 @@ def _runtime_environment():
         "platform": platform.system(),
         "python": platform.python_version(),
         "opencv": getattr(sys.modules.get("cv2"), "__version__", None),
+        "project_version": PROJECT_VERSION,
+        "installer_build": build.get("build"),
         "installer_commit": build.get("commit"),
         "main_head_at_installer_build": build.get("main_head_at_build"),
         "bundled_reference_version": build.get("reference_pack_version"),
+        "bundled_reference_count": build.get("reference_pack_count"),
     }
 
 
