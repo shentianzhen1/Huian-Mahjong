@@ -27,6 +27,21 @@ class LiveLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "加载参考素材"):
             HintAlphaApp._video_reference_packet(app)
 
+    def test_choose_valid_video_without_trial_references(self):
+        app = Mock(video_test_reference_packet=None)
+        app.video_test_reference_trial.get.return_value = True
+        app.video_test_dense_sampling.get.return_value = False
+        app._video_reference_packet.side_effect = lambda: HintAlphaApp._video_reference_packet(app)
+        metadata = {"fps": 30, "frame_count": 3000, "duration_seconds": 100}
+        with (
+            patch("workspace.hint_alpha.app.filedialog.askopenfilename", return_value="match.mp4"),
+            patch("workspace.hint_alpha.video_test.probe_video", return_value=metadata),
+        ):
+            HintAlphaApp.choose_video_test_file(app)
+        app._set_video_source_status.assert_called_once_with(metadata)
+        app.video_test_start.set.assert_called_once_with("0")
+        self.assertIn("加载参考素材", app.video_test_auto_status.set.call_args.args[0])
+
     def test_replay_rejects_short_ranges_before_stopping_live_capture(self):
         app = Mock(video_test_running=False)
         app.video_test_path.get.return_value = "match.mp4"

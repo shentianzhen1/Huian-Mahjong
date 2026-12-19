@@ -1,6 +1,6 @@
 # PROJECT_STATUS — Current Snapshot
 
-Snapshot date: 2026-11-22 (Asia/Shanghai). Execution truth: GitHub Issues.
+Snapshot date: 2026-12-19 (Asia/Shanghai). Execution truth: GitHub Issues.
 Rule truth: RULE_STATUS.md / RULE_EVIDENCE_MATRIX.md. This page is a snapshot.
 
 ## Source and delivery
@@ -11,27 +11,20 @@ Audited baseline: `adc4fc1e72319fda5b121a2ddf909161f3fce87e`.
 The current source includes the integration fixes described below;
 inspect CI on its exact HEAD rather than reusing baseline results.
 
-Latest verified installer delivery uses source
-`e3ebda8e2e8d5f10df7e9502509ae65ce81a99e3`
-([Windows run 45011070560](https://github.com/shentianzhen1/Huian-Mahjong/actions/runs/45011070560)).
-It includes two-frame parallel OCR, live-result expiry, capture-reset isolation,
-and source/timing details for live diagnostics and feedback. The installer SHA256
-is `19331bba61094fb39827aec5f43be08100bc090886460b899885768518effc1d`.
-Its bundled development reference version is `2026.10.30.1`: 28 tile images
-(20 ordinary concealed, 7 opened-Gold, 1 concealed-Gold SOUTH).
-The user authorized these reviewed tile-only assets in GitHub and the installer;
-raw private videos are not included. See [bundle manifest](dataset/tiles_runtime_v0_2/reference_pack/bundle.json).
-The separate private 30-image S5 pack can be loaded by this installer; its two
-new private crop files are not included in the default bundled 28. The upgrade
-tests passed for data preservation and repeated installs. Later runtime changes
-are not automatically included; this delivery record update changes metadata only.
+Latest verified installer delivery is Windows 0.2.2 from
+`df76dce3469edbd273f810dc41437859137423c6`
+([Windows run 45614235707](https://github.com/shentianzhen1/Huian-Mahjong/actions/runs/45614235707)).
+Installer SHA256 is `c1512e3eb5ae2cd50aa38cfa5483051cc9af2c11024b4aa447e0c7d6d1d9b5ad`.
+The package contains 147 approved templates, 28 trial references and two replay
+comparison manifests. Its bundled reference version is `2026.10.30.1`
+(20 ordinary concealed, 7 opened Gold, 1 concealed Gold SOUTH).
+See [bundle manifest](dataset/tiles_runtime_v0_2/reference_pack/bundle.json).
 
-The extracted payload verified 3,230 inventory entries, including 147 approved
-templates, 28 trial references and two replay comparison manifests. Windows
-startup, live UI smoke and upgrade/data preservation checks passed. A test-only
-follow-up (`ff649bb`) corrected scheduler fixtures and passed all five CI workflows.
-Real mirrored-game acceptance is still pending.
-Small changes and metadata-only delivery updates do not request another installer.
+The separate private 30-image pack adds two S5 crops. Replay and live input have
+independent reference selectors. Replay summaries identify the recognition mode
+and the actual reference version when loaded. Windows startup, replay smoke,
+repeat upgrade and data preservation checks passed. Real mirrored-game
+acceptance remains pending.
 
 ## Capability and validation
 

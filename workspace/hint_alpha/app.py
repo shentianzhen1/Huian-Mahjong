@@ -807,21 +807,27 @@ class HintAlphaApp(tk.Tk):
             )
 
             meta = probe_video(path)
+        except Exception as exc:
+            self.video_test_source_status.set(f"录像无法读取：{exc}")
+            return
+
+        self.video_test_start.set("0")
+        self.video_test_duration.set("0")
+        status = f"录像全长 {meta['duration_seconds']:.1f}s"
+        try:
             interval = automatic_sample_interval(
                 meta, reference_trial=self._video_reference_packet() is not None,
                 dense_sampling=self.video_test_dense_sampling.get(),
             )
-            self.video_test_start.set("0")
-            self.video_test_duration.set("0")
+        except ValueError as exc:
+            self.video_test_interval.set("AUTO")
+            self.video_test_auto_status.set(f"{status} · {exc}")
+        else:
             self.video_test_interval.set(f"{interval:.3f}")
             self.video_test_auto_status.set(
-                f"录像全长 {meta['duration_seconds']:.1f}s · "
-                f"Vision采样约 {interval:.3f}s · OCR约每 {REPLAY_OCR_INTERVAL_SECONDS:.1f}s · "
-                "可指定复盘片段"
+                f"{status} · Vision采样约 {interval:.3f}s · "
+                f"OCR约每 {REPLAY_OCR_INTERVAL_SECONDS:.1f}s · 可指定复盘片段"
             )
-        except Exception as exc:
-            self.video_test_source_status.set(f"录像无法读取：{exc}")
-            return
         self._set_video_source_status(meta)
 
     def _set_video_source_status(self, source):
