@@ -58,6 +58,18 @@ class FanAggregatorTests(unittest.TestCase):
         self.assertEqual(kong.fan, 2)
         self.assertEqual(kong.status, EvidenceStatus.CONFIRMED)
 
+    def test_self_draw_with_an_all_gold_meld(self):
+        hand = "M1 M2 M3 P9 P9 E E S1 S2 S3 S4 S5 S6 P1 P2 P3 P9".split()
+        hu = self.rules.analyze_hu(hand, gold_tile="P9", winning_tile="P9")
+        result = self.rules.aggregate_fan(hand, gold_tile="P9", hu_result=hu)
+
+        self.assertTrue(result.complete)
+        self.assertEqual(result.fan, 3)
+        self.assertTrue(any(
+            ("GOLD", "GOLD", "GOLD") in split.groups for split in hu.decompositions
+        ))
+        self.assertTrue(all(split.gold_used == 3 for split in hu.decompositions))
+
     def test_gold_filled_triplet_is_not_natural_triplet_fan(self):
         # Pair M1/M1; four natural sequences; NN+gold is the fifth group.
         hand = [
