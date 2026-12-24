@@ -58,6 +58,38 @@ class TilesV01Tests(unittest.TestCase):
                 self.assertGreater(shifted.confidence, centered)
                 self.assertAlmostEqual(shifted.confidence, (centered + 1) / 2, places=5)
 
+    def test_wide_rerank_keeps_local_confidence_for_displaced_glyph(self) -> None:
+        tile = Image.new("RGB", (48, 72), "white")
+        ImageDraw.Draw(tile).rectangle((18, 12, 25, 56), fill="black")
+        classifier = TemplateTileClassifier({"M1": [_feature(tile)]})
+        for offset in ((6, 0), (0, -6)):
+            with self.subTest(offset=offset):
+                sample = Image.new("RGB", tile.size, "white")
+                sample.paste(tile, offset)
+                local = classifier.classify(sample, tolerate_shift=True)
+                wide = classifier.classify(sample, wide_rerank=True)
+                self.assertLess(local.confidence, 1.0)
+                self.assertAlmostEqual(wide.confidence, local.confidence, places=5)
+
+    def test_wide_rerank_recovers_bamboo_without_accepting_uncertain_tiles(self) -> None:
+        root = Path(__file__).resolve().parents[3] / "dataset" / "tiles_runtime_v0_2"
+        report = evaluate_template_dataset(
+            root, template_scope="same_region", confidence_threshold=0.82,
+            wide_rerank=True,
+        )
+        self.assertTrue(report["wide_rerank"])
+        self.assertTrue(report["tolerate_shift"])
+        self.assertFalse(report["safe_for_executor"])
+        self.assertGreaterEqual(report["exact_accuracy"], 0.88)
+        self.assertGreaterEqual(report["accepted_labels"], 60)
+        self.assertEqual(report["accepted_accuracy"], 1.0)
+        rows = {Path(row["image"]).name: row for row in report["predictions"]}
+        for name in ("tile_e37a7e98783b26f0_S5.png", "1046_hand_region_s08_S7.png"):
+            with self.subTest(name=name):
+                self.assertTrue(rows[name]["correct"])
+                self.assertLess(rows[name]["confidence"], 0.82)
+        self.assertLess(rows["960_hand_region_s05_S6.png"]["confidence"], 0.82)
+
     def test_shift_matching_on_reviewed_hand_session_holdouts(self) -> None:
         root = Path(__file__).resolve().parents[3] / "dataset" / "tiles_runtime_v0_2"
         report = evaluate_template_dataset(
