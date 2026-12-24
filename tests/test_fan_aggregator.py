@@ -160,6 +160,18 @@ class FanAggregatorTests(unittest.TestCase):
         self.assertIn(("flowers", 8),
                       [(item.category, item.fan) for item in result.components])
 
+    def test_reordered_gold_splits_do_not_exhaust_scoring_limit(self):
+        hand = [
+            "M2", "M2", "M3", "M3", "M4", "M5", "M5", "M5", "M5",
+            "M6", "M6", "M7", "M7", "M7", "M7", "P9", "P9",
+        ]
+        hu = self.rules.analyze_hu(hand, gold_tile="P9")
+        self.assertFalse(hu.may_be_truncated)
+        splits = {(d.pair, tuple(sorted(d.groups))) for d in hu.decompositions}
+        self.assertEqual(len(splits), len(hu.decompositions))
+        result = self.rules.aggregate_fan(hand, gold_tile="P9", hu_result=hu)
+        self.assertEqual(result.fan, 4)
+
     def test_multiple_legal_decompositions_choose_maximum_total_fan(self):
         hand = [
             "M1", "M1", "M1",

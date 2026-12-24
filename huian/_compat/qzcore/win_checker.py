@@ -82,7 +82,17 @@ def winning_decompositions(tiles, gold_tile=None, open_melds=0, max_solutions=20
                     (tuple(("GOLD","GOLD","GOLD") for _ in range(groups_left))),)
             return tuple()
 
-        out = []
+        out = {}
+
+        def add_splits(group, remaining, gold_left):
+            for tail in solve_groups(tuple(remaining), gold_left, groups_left - 1):
+                split = (group,) + tail
+                # Reordering melds must not consume the scoring limit.
+                key = frozenset(Counter(split).items())
+                out.setdefault(key, split)
+                if len(out) >= max_solutions:
+                    return True
+            return False
 
         # Triplet using natural copies + gold fill
         need = max(0, 3-counts_l[i])
@@ -91,10 +101,8 @@ def winning_decompositions(tiles, gold_tile=None, open_melds=0, max_solutions=20
             newc = counts_l[:]
             newc[i] -= use_nat
             group = tuple([index_tile(i)]*use_nat + ["GOLD"]*need)
-            for tail in solve_groups(tuple(newc), g-need, groups_left-1):
-                out.append((group,) + tail)
-                if len(out) >= max_solutions:
-                    return tuple(out)
+            if add_splits(group, newc, g - need):
+                return tuple(out.values())
 
         # Anchor the lowest tile, but allow gold to spare other tiles for natural triplets.
         for ids in _sequence_starts_for_index(i):
@@ -107,12 +115,10 @@ def winning_decompositions(tiles, gold_tile=None, open_melds=0, max_solutions=20
                     for j in naturals:
                         newc[j] -= 1
                     group = tuple(index_tile(j) if j in naturals else "GOLD" for j in ids)
-                    for tail in solve_groups(tuple(newc), g - gold_used, groups_left - 1):
-                        out.append((group,) + tail)
-                        if len(out) >= max_solutions:
-                            return tuple(out)
+                    if add_splits(group, newc, g - gold_used):
+                        return tuple(out.values())
 
-        return tuple(out)
+        return tuple(out.values())
 
     # Pair from two naturals
     counts_l = list(counts)
