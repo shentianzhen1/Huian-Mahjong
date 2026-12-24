@@ -39,12 +39,42 @@ from .public_state_reader import compose_public_candidate
 from .crop_rois import crop_regions
 from .roi import ROIProfile
 from .template_classifier import (
-    TemplateTileClassifier, _normalize_gold_face,
+    TemplateTileClassifier, _feature, _normalize_gold_face,
     _normalize_tile_face, _tile_face_box
 )
 
 
 class TilesV01Tests(unittest.TestCase):
+    def test_shift_matching_anchors_score_to_centered_glyph(self) -> None:
+        tile = Image.new("RGB", (48, 72), "white")
+        ImageDraw.Draw(tile).rectangle((18, 12, 25, 56), fill="black")
+        classifier = TemplateTileClassifier({"M1": [_feature(tile)]})
+        for dx, dy in ((2, -2), (-2, 2)):
+            with self.subTest(dx=dx, dy=dy):
+                sample = Image.new("RGB", tile.size, "white")
+                sample.paste(tile, (dx, dy))
+                centered = classifier.classify(sample).confidence
+                shifted = classifier.classify(sample, tolerate_shift=True)
+                self.assertGreater(shifted.confidence, centered)
+                self.assertAlmostEqual(shifted.confidence, (centered + 1) / 2, places=5)
+
+    def test_shift_matching_on_reviewed_hand_session_holdouts(self) -> None:
+        root = Path(__file__).resolve().parents[3] / "dataset" / "tiles_runtime_v0_2"
+        report = evaluate_template_dataset(
+            root, template_scope="same_region", confidence_threshold=0.82,
+            tolerate_shift=True,
+        )
+        self.assertFalse(report["safe_for_executor"])
+        rows = {Path(row["image"]).name: row for row in report["predictions"]}
+        six_dots = rows["1046_hand_region_s02_P6.png"]
+        self.assertEqual(six_dots["predicted_tile"], "P6")
+        self.assertLess(six_dots["confidence"], 0.82)
+        recovered = rows["tile_63fdb225cbac01fe_P6.png"]
+        self.assertEqual(recovered["predicted_tile"], "P6")
+        self.assertGreaterEqual(recovered["confidence"], 0.82)
+        # Best-offset-only matching would accept S4 for this S6.
+        self.assertLess(rows["960_hand_region_s05_S6.png"]["confidence"], 0.82)
+
     def test_runtime_v02_tile_crop_uses_root_labels_and_source_bbox(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "dataset"

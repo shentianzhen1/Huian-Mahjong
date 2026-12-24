@@ -142,7 +142,7 @@ class TemplateTileClassifier:
         root = Path(dataset_root)
         return cls.from_labels(root, approved_labels(root))
 
-    def classify(self, image, region=None):
+    def classify(self, image, region=None, *, tolerate_shift=False):
         region = _canonical_region(region)
         sample = _feature(image, region=region)
         templates = (
@@ -151,11 +151,23 @@ class TemplateTileClassifier:
         )
         if not templates:
             raise ValueError(f"No approved templates are available for {region}")
+        radius = 2
+        if tolerate_shift:
+            sample = cv2.copyMakeBorder(
+                sample, radius, radius, radius, radius, cv2.BORDER_REPLICATE
+            )
+
+        def similarity(template):
+            scores = cv2.matchTemplate(sample, template, cv2.TM_CCOEFF_NORMED)
+            if not tolerate_shift:
+                return float(scores[0, 0])
+            # Anchor each shifted match to its own centered score: a nearby
+            # glyph can look deceptively similar at the best offset alone.
+            return (float(scores[radius, radius]) + float(scores.max())) / 2
+
         best_tile, best_score = None, float("-inf")
         for tile_id, examples in templates.items():
-            score = max(float(cv2.matchTemplate(
-                sample, template, cv2.TM_CCOEFF_NORMED
-            )[0, 0]) for template in examples)
+            score = max(similarity(template) for template in examples)
             if not np.isfinite(score):
                 score = -1.0
             if score > best_score:
