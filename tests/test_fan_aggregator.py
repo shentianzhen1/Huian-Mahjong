@@ -4,6 +4,7 @@ import unittest
 
 from huian import HuianRules
 from huian.rules import EvidenceStatus
+from huian.rules.registry import DEFAULT_RULE_SNAPSHOT
 from huian._legacy import env
 
 
@@ -171,6 +172,9 @@ class FanAggregatorTests(unittest.TestCase):
         self.assertEqual(len(splits), len(hu.decompositions))
         result = self.rules.aggregate_fan(hand, gold_tile="P9", hu_result=hu)
         self.assertEqual(result.fan, 4)
+
+        policy = DEFAULT_RULE_SNAPSHOT.require_confirmed("fan.ordinary_wildcard_decomposition")
+        self.assertEqual(result.selection_policy, policy.value)
 
     def test_multiple_legal_decompositions_choose_maximum_total_fan(self):
         hand = [
