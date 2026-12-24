@@ -76,10 +76,8 @@ def winning_decompositions(tiles, gold_tile=None, open_melds=0, max_solutions=20
         try:
             i = next(j for j,n in enumerate(counts_l) if n)
         except StopIteration:
-            if g == groups_left*3:
-                return (tuple((("GOLD","GOLD","GOLD"),) for _ in range(1)),) if groups_left == 1 else (
-                    (tuple(("GOLD","GOLD","GOLD") for _ in range(groups_left))),)
-            return tuple()
+            groups = (("GOLD", "GOLD", "GOLD"),) * groups_left
+            return (groups,)
 
         out = []
 
