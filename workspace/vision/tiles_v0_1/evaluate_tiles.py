@@ -4,11 +4,12 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
+import cv2
 from PIL import Image
 
 from .labels import approved_labels
 from .taxonomy import category_for
-from .template_classifier import TemplateTileClassifier
+from .template_classifier import TemplateTileClassifier, _feature
 
 
 def _group_key(label):
@@ -101,9 +102,28 @@ def summarize_predictions(rows, *, total_labels, confidence_threshold):
     }
 
 
+def _smooth_confirmation(classifier, crop, prediction):
+    """Offline hand-only diagnostic. Repeated bamboo strokes can alias under blur."""
+    if prediction.tile_id in {f"S{i}" for i in range(1, 10)}:
+        return None
+
+    def smooth(feature):
+        return cv2.GaussianBlur(feature, (3, 3), 0)
+
+    # Keep all competitors, including bamboo, in the held-out comparison.
+    templates = {
+        tile: tuple(smooth(value) for value in values)
+        for tile, values in classifier.regional_templates["hand_region"].items()
+    }
+    return classifier._match_feature(
+        smooth(_feature(crop, region="hand_region")), templates,
+        tolerate_shift=True, wide_rerank=True,
+    )
+
+
 def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
                               template_scope="all_regions", tolerate_shift=False,
-                              wide_rerank=False):
+                              wide_rerank=False, smooth_confirmation=False):
     """Leave one independent source group out and report exact tile accuracy.
 
     Labels should set source_session to the recording/session ID whenever several
@@ -119,6 +139,8 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
     if not 0 <= confidence_threshold <= 1:
         raise ValueError("confidence_threshold must be between 0 and 1")
 
+    if smooth_confirmation and (not wide_rerank or template_scope != "same_region"):
+        raise ValueError("Smoothing requires same_region and wide_rerank")
     root = Path(dataset_root)
     labels = approved_labels(root)
     if not labels:
@@ -190,8 +212,9 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
                 root, region_train_labels
             )
             for label in eligible:
+                crop = _crop_label(root, label)
                 prediction = classifier.classify(
-                    _crop_label(root, label),
+                    crop,
                     tolerate_shift=tolerate_shift,
                     wide_rerank=wide_rerank,
                     region=(
@@ -200,6 +223,20 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
                         else None
                     ),
                 )
+                evidence = {}
+                confidence = prediction.confidence
+                if (smooth_confirmation and region == "hand_region"
+                        and confidence < confidence_threshold):
+                    check = _smooth_confirmation(classifier, crop, prediction)
+                    if check is not None:
+                        evidence = {
+                            "original_confidence": confidence,
+                            "smooth_tile": check.tile_id,
+                            "smooth_confidence": check.confidence,
+                        }
+                        if (check.tile_id == prediction.tile_id
+                                and check.confidence >= confidence_threshold):
+                            confidence = check.confidence
                 true_tile = label["tile_id"]
                 predicted_tile = prediction.tile_id
                 rows.append({
@@ -208,7 +245,8 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
                     "region": label["region"],
                     "true_tile": true_tile,
                     "predicted_tile": predicted_tile,
-                    "confidence": prediction.confidence,
+                    "confidence": confidence,
+                    **evidence,
                     "correct": predicted_tile == true_tile,
                     "true_category": category_for(true_tile),
                     "predicted_category": category_for(predicted_tile),
@@ -237,6 +275,8 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
         "predictions": rows,
         "safe_for_executor": False,
     })
+    if smooth_confirmation:
+        report["smooth_confirmation"] = True
     return report
 
 
@@ -258,6 +298,10 @@ def main():
         "--wide-rerank", action="store_true",
         help="Include ±6 pixel peak NCC in ranking only; implies --tolerate-shift.",
     )
+    parser.add_argument(
+        "--smooth-confirmation", action="store_true",
+        help="Offline non-bamboo hand experiment. Requires same_region and wide rerank.",
+    )
     parser.add_argument("--output")
     args = parser.parse_args()
     report = evaluate_template_dataset(
@@ -266,6 +310,7 @@ def main():
         template_scope=args.template_scope,
         tolerate_shift=args.tolerate_shift,
         wide_rerank=args.wide_rerank,
+        smooth_confirmation=args.smooth_confirmation,
     )
     payload = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
