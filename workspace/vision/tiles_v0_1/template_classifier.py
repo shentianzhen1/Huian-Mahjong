@@ -151,6 +151,10 @@ class TemplateTileClassifier:
         )
         if not templates:
             raise ValueError(f"No approved templates are available for {region}")
+        return self._match_feature(sample, templates, tolerate_shift, wide_rerank)
+
+    @staticmethod
+    def _match_feature(sample, templates, tolerate_shift, wide_rerank):
         local_radius = 2
         radius = 6 if wide_rerank else local_radius
         if tolerate_shift or wide_rerank:
