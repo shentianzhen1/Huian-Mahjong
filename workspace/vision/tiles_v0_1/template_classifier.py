@@ -142,7 +142,7 @@ class TemplateTileClassifier:
         root = Path(dataset_root)
         return cls.from_labels(root, approved_labels(root))
 
-    def classify(self, image, region=None, *, tolerate_shift=False):
+    def classify(self, image, region=None, *, tolerate_shift=False, wide_rerank=False):
         region = _canonical_region(region)
         sample = _feature(image, region=region)
         templates = (
@@ -151,27 +151,32 @@ class TemplateTileClassifier:
         )
         if not templates:
             raise ValueError(f"No approved templates are available for {region}")
-        radius = 2
-        if tolerate_shift:
+        local_radius = 2
+        radius = 6 if wide_rerank else local_radius
+        if tolerate_shift or wide_rerank:
             sample = cv2.copyMakeBorder(
                 sample, radius, radius, radius, radius, cv2.BORDER_REPLICATE
             )
 
         def similarity(template):
             scores = cv2.matchTemplate(sample, template, cv2.TM_CCOEFF_NORMED)
-            if not tolerate_shift:
-                return float(scores[0, 0])
-            # Anchor each shifted match to its own centered score: a nearby
-            # glyph can look deceptively similar at the best offset alone.
-            return (float(scores[radius, radius]) + float(scores.max())) / 2
+            if not (tolerate_shift or wide_rerank):
+                centered = float(scores[0, 0])
+                return centered, centered
+            local = slice(radius - local_radius, radius + local_radius + 1)
+            confidence = (float(scores[radius, radius]) + float(scores[local, local].max())) / 2
+            # A wider alignment can resolve repeated strokes, but must not
+            # increase the confidence used for acceptance.
+            rank = (confidence + float(scores.max())) / 2 if wide_rerank else confidence
+            return rank, confidence
 
-        best_tile, best_score = None, float("-inf")
+        best_tile, best_rank, best_score = None, float("-inf"), 0.0
         for tile_id, examples in templates.items():
-            score = max(similarity(template) for template in examples)
-            if not np.isfinite(score):
-                score = -1.0
-            if score > best_score:
-                best_tile, best_score = tile_id, score
+            rank, score = max(similarity(template) for template in examples)
+            if not np.isfinite(rank):
+                rank = score = -1.0
+            if rank > best_rank:
+                best_tile, best_rank, best_score = tile_id, rank, score
         return Classification(best_tile, max(0.0, best_score))
 
     def classify_slots(self, image, profile, region):
