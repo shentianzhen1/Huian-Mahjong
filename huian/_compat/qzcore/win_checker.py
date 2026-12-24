@@ -1,6 +1,7 @@
 
 from functools import lru_cache
 from collections import Counter
+from itertools import combinations
 from .tiles import BASE_TILES, is_suited, suit_rank, index_tile, tile_index, validate_tile_multiset, CN
 
 def _load_default_rules():
@@ -95,26 +96,21 @@ def winning_decompositions(tiles, gold_tile=None, open_melds=0, max_solutions=20
                 if len(out) >= max_solutions:
                     return tuple(out)
 
-        # Sequences containing the lowest natural tile; missing members may be gold.
+        # Anchor the lowest tile, but allow gold to spare other tiles for natural triplets.
         for ids in _sequence_starts_for_index(i):
-            newc = counts_l[:]
-            group = []
-            missing = 0
-            consumed_i = False
-            for j in ids:
-                if newc[j] > 0:
-                    newc[j] -= 1
-                    group.append(index_tile(j))
-                    if j == i:
-                        consumed_i = True
-                else:
-                    missing += 1
-                    group.append("GOLD")
-            if consumed_i and missing <= g:
-                for tail in solve_groups(tuple(newc), g-missing, groups_left-1):
-                    out.append((tuple(group),) + tail)
-                    if len(out) >= max_solutions:
-                        return tuple(out)
+            available = [j for j in ids if j != i and counts_l[j]]
+            missing = 2 - len(available)
+            for gold_used in range(missing, min(g, 2) + 1):
+                for others in combinations(available, 2 - gold_used):
+                    naturals = (i, *others)
+                    newc = counts_l[:]
+                    for j in naturals:
+                        newc[j] -= 1
+                    group = tuple(index_tile(j) if j in naturals else "GOLD" for j in ids)
+                    for tail in solve_groups(tuple(newc), g - gold_used, groups_left - 1):
+                        out.append((group,) + tail)
+                        if len(out) >= max_solutions:
+                            return tuple(out)
 
         return tuple(out)
 

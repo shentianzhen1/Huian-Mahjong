@@ -1110,6 +1110,28 @@ class EnvironmentTests(unittest.TestCase):
             [("concealed_triplet", 2)],
         )
 
+    def test_zimo_uses_gold_in_sequence_to_preserve_natural_triplet(self):
+        hand = [
+            "M1", "M2", "M2", "M2", "M3", "E", "E",
+            "S1", "S2", "S3", "S4", "S5", "S6", "P1", "P2", "P3",
+        ]
+        state = scenario("NEED_DRAW", hand)
+        index = state.wall.index("P9")
+        state.wall[0], state.wall[index] = state.wall[index], state.wall[0]
+        rules = HuianRules(RulesConfig(simulation_only_normal_hand=True))
+        instance = HuianEnvironment(HuianRulesAdapter(rules))
+        instance.set_state(state)
+        instance.step(choose(instance, env.ActionType.DRAW))
+        instance.step(choose(instance, env.ActionType.HU))
+
+        terminal, event = instance.finalize_ordinary_outcome(current_dealer_base=10)
+        self.assertEqual(terminal.rewards, [24, -24])
+        components = event["action"]["metadata"]["fan_components"]
+        self.assertCountEqual(
+            [(item["category"], item["fan"]) for item in components],
+            [("gold", 1), ("concealed_triplet", 1)],
+        )
+
     def test_automatic_pinghu_does_not_count_discard_completed_triplet(self):
         complete = ["M1", "M1", "M2", "M3", "M4", "M5", "M6", "M7",
                     "P1", "P2", "P3", "S1", "S2", "S3", "E", "E", "E"]
