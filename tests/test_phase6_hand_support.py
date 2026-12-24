@@ -20,7 +20,7 @@ class Phase6HandSupportTests(unittest.TestCase):
     def test_reviewed_assets_are_separate_from_evaluation(self):
         # Exact five reviewed lines from the cited source, including crop hashes.
         self.assertEqual(
-            digest(PACK / "labels.jsonl"),
+            hashlib.sha256((PACK / "labels.jsonl").read_text(encoding="utf-8").encode()).hexdigest(),
             "91de25c2281381891cbb39105ffc463a03d38faee6b4a990e53fc7a5f6d5a210",
         )
         lineage = VISION / "2026-10-01/concealed_template_match_lineage.development.json"
