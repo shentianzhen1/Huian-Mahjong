@@ -102,7 +102,8 @@ def summarize_predictions(rows, *, total_labels, confidence_threshold):
 
 
 def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
-                              template_scope="all_regions", tolerate_shift=False):
+                              template_scope="all_regions", tolerate_shift=False,
+                              wide_rerank=False):
     """Leave one independent source group out and report exact tile accuracy.
 
     Labels should set source_session to the recording/session ID whenever several
@@ -192,6 +193,7 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
                 prediction = classifier.classify(
                     _crop_label(root, label),
                     tolerate_shift=tolerate_shift,
+                    wide_rerank=wide_rerank,
                     region=(
                         label["region"]
                         if template_scope == "same_region"
@@ -228,7 +230,8 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
             else "leave_source_session_or_group_out_same_region"
         ),
         "template_scope": template_scope,
-        "tolerate_shift": tolerate_shift,
+        "tolerate_shift": tolerate_shift or wide_rerank,
+        "wide_rerank": wide_rerank,
         "distinct_source_groups": len(groups),
         "unscorable": unscorable,
         "predictions": rows,
@@ -251,6 +254,10 @@ def main():
         "--tolerate-shift", action="store_true",
         help="Average centered NCC with the best match within ±2 normalized pixels.",
     )
+    parser.add_argument(
+        "--wide-rerank", action="store_true",
+        help="Include ±6 pixel peak NCC in ranking only; implies --tolerate-shift.",
+    )
     parser.add_argument("--output")
     args = parser.parse_args()
     report = evaluate_template_dataset(
@@ -258,6 +265,7 @@ def main():
         confidence_threshold=args.confidence,
         template_scope=args.template_scope,
         tolerate_shift=args.tolerate_shift,
+        wide_rerank=args.wide_rerank,
     )
     payload = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
