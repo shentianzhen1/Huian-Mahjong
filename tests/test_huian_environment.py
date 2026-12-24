@@ -908,6 +908,23 @@ class EnvironmentTests(unittest.TestCase):
                 terminal, _ = instance.finalize_ordinary_outcome(current_dealer_base=10)
                 self.assertEqual(terminal.rewards, [reward, -reward])
 
+    def test_legacy_sanjindao_pass_replays_only_the_actual_draw(self):
+        state = scenario("NEED_DRAW", ["P9"] * 2 + HAND[2:])
+        state.wall.insert(0, state.wall.pop(state.wall.index("P9")))
+        instance = game(state)
+        instance.step(choose(instance, env.ActionType.DRAW))
+        legacy = env.Action(0, env.ActionType.PASS_QIANGJIN, metadata={
+            "window": "current_only", "declined": "SANJINDAO", "continue_play": True,
+        })
+        forged = env.Action.from_dict(legacy.to_dict())
+        forged.metadata["draw_metadata"] = {"source": "wall_head", "drawn_tile": "E"}
+        with self.assertRaisesRegex(ValueError, "Illegal action"):
+            instance.step(forged)
+        expected = choose(instance, env.ActionType.PASS_QIANGJIN)
+        passed, _ = instance.step(legacy)
+        self.assertEqual(passed.last_action, expected.to_dict())
+        instance.step(choose(instance, env.ActionType.DISCARD))
+
     def test_sanjindao_pass_closes_current_prompt_but_later_draw_reopens(self):
         state = scenario("AFTER_DRAW", hand=["P9"] * 3 + HAND[2:])
         state.last_action = env.Action(

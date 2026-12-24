@@ -805,7 +805,16 @@ class HuianEnvironment:
 
     @staticmethod
     def _canonical_action(state, action):
-        """Normalize old replay draw labels before legality checks and new logging."""
+        """Normalize legacy replay actions before legality checks and new logging."""
+        last = state.last_action
+        if (action.type == env.ActionType.PASS_QIANGJIN
+                and state.phase == "AFTER_DRAW"
+                and isinstance(last, dict) and last.get("type") == env.ActionType.DRAW.value
+                and last.get("player") == action.player
+                and isinstance(action.metadata, dict)
+                and action.metadata.get("declined") == "SANJINDAO"
+                and "draw_metadata" not in action.metadata):
+            action.metadata["draw_metadata"] = dict(last.get("metadata") or {})
         if (action.type == env.ActionType.PASS and state.phase == "ROB_KONG_WINDOW"
                 and action.metadata == state.pending_kong
                 and type(action.metadata.get("kong_player")) is int
