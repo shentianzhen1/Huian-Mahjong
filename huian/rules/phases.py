@@ -183,6 +183,17 @@ def validate(adapter, state):
             raise ValueError("Flower in inactive player's hand")
 
 
+def draw_hu_action(adapter, state, draw_context):
+    p = state.current_player
+    if draw_context is None or not adapter.rules.can_win(
+            state.hands[p], state.gold_tile, len(state.melds[p]), win_context=draw_context):
+        return None
+    return env.Action(p, env.ActionType.HU, tile=draw_context.winning_tile, metadata={
+        "win_source": draw_context.source.value,
+        "kong_kind": draw_context.kong_kind.value if draw_context.kong_kind else None,
+    })
+
+
 def report(adapter, state):
     validate(adapter, state)
     if state.terminal:
@@ -482,14 +493,10 @@ def report(adapter, state):
                 draw_context = HuContext.from_draw_metadata(last.get("metadata", {}))
             except ValueError:
                 draw_context = None
-        if (not simulation_declined_sanjindao
-                and draw_context is not None
-                and adapter.rules.can_win(
-                    hand, state.gold_tile, len(state.melds[p]), win_context=draw_context)):
-            metadata = {"win_source": draw_context.source.value,
-                        "kong_kind": (draw_context.kong_kind.value
-                                      if draw_context.kong_kind else None)}
-            actions.append(A(p, T.HU, tile=draw_context.winning_tile, metadata=metadata))
+        hu = None if simulation_declined_sanjindao else draw_hu_action(
+            adapter, state, draw_context)
+        if hu is not None:
+            actions.append(hu)
             if draw_context.is_gang_hu:
                 # Audit the declaration before stopping at its unknown settlement.
                 return ActionReport(tuple(actions))

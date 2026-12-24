@@ -12,8 +12,8 @@ working gate "gold in hand, not in Youjin" so the window ownership tests
 can run without inventing a decomposition.
 """
 from huian._legacy import env
-from .phases import ActionReport, report as base_report, validate
-from .context import DrawSource, YoujinStage
+from .phases import ActionReport, draw_hu_action, report as base_report, validate
+from .context import DrawSource, HuContext, YoujinStage
 from .special_outcomes import special_outcome_profile
 
 
@@ -111,15 +111,17 @@ def current_player_special_actions(adapter, state):
             opening_check=opening_check,
             later_draw_check=later_draw_check):
         profile = special_outcome_profile("SANJINDAO")
+        pass_metadata = {
+            "window": "current_only", "declined": "SANJINDAO", "continue_play": True,
+        }
+        if state.phase == "AFTER_DRAW":
+            pass_metadata["draw_metadata"] = dict(state.last_action.get("metadata") or {})
         return (
             A(p, T.HU, metadata={
                 "win_source": "sanjindao",
                 **profile.action_metadata,
             }),
-            A(p, T.PASS_QIANGJIN, metadata={
-                "window": "current_only", "declined": "SANJINDAO",
-                "continue_play": True,
-            }),
+            A(p, T.PASS_QIANGJIN, metadata=pass_metadata),
         )
     if working_qiangjin_eligible(state, p):
         profile = special_outcome_profile("QIANGJIN")
@@ -218,10 +220,22 @@ def report_with_specials(adapter, state):
         if state.phase == "NEED_DRAW":
             return ActionReport((A(p, T.DRAW, metadata={
                 "source": DrawSource.WALL_HEAD.value}),))
+        hu = None
+        last = state.last_action
+        metadata = last.get("metadata") or {}
+        draw_metadata = metadata.get("draw_metadata")
+        if (last.get("player") == p and metadata.get("declined") == "SANJINDAO"
+                and isinstance(draw_metadata, dict)):
+            try:
+                draw_context = HuContext.from_draw_metadata(draw_metadata)
+            except ValueError:
+                pass
+            else:
+                hu = draw_hu_action(adapter, state, draw_context)
         youjin = _single_youjin_offer_actions(adapter, state)
         discards = tuple(
             A(p, T.DISCARD, tile=tile) for tile in sorted(set(state.hands[p])))
-        return ActionReport(youjin + discards)
+        return ActionReport(((hu,) if hu is not None else ()) + youjin + discards)
     if state.phase == "OPENING_QIANGJIN_CHECK":
         validate(adapter, state)
         return ActionReport(current_player_special_actions(adapter, state))

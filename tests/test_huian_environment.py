@@ -884,6 +884,47 @@ class EnvironmentTests(unittest.TestCase):
         with self.assertRaises(UnknownRuleError):
             instance.legal_actions()
 
+    def test_sanjindao_pass_keeps_ordinary_self_draw(self):
+        hand = "M1 M3 M4 M6 P1 P3 S1 S2 S3 S4 S5 S6 E E P9 P9".split()
+        for head_tile, reward in (("P9", 26), ("F1", 28)):
+            with self.subTest(head_tile=head_tile):
+                state = scenario("NEED_DRAW", hand)
+                if head_tile == "F1":
+                    state.wall.append(state.wall.pop(state.wall.index("P9")))
+                state.wall.insert(0, state.wall.pop(state.wall.index(head_tile)))
+                instance = game(state)
+                instance.step(choose(instance, env.ActionType.DRAW))
+                offered = choose(instance, env.ActionType.HU)
+                self.assertEqual(offered.metadata["special"], "SANJINDAO")
+                instance.step(choose(instance, env.ActionType.PASS_QIANGJIN))
+
+                actions = instance.legal_actions()
+                self.assertIn(env.ActionType.DISCARD, {a.type for a in actions})
+                self.assertNotIn(env.ActionType.PASS_QIANGJIN, {a.type for a in actions})
+                hu, = [a for a in actions if a.type == env.ActionType.HU]
+                self.assertEqual(hu.metadata, {"win_source": "self_draw", "kong_kind": None})
+                self.assertEqual(hu.tile, "P9")
+                instance.step(hu)
+                terminal, _ = instance.finalize_ordinary_outcome(current_dealer_base=10)
+                self.assertEqual(terminal.rewards, [reward, -reward])
+
+    def test_legacy_sanjindao_pass_replays_only_the_actual_draw(self):
+        state = scenario("NEED_DRAW", ["P9"] * 2 + HAND[2:])
+        state.wall.insert(0, state.wall.pop(state.wall.index("P9")))
+        instance = game(state)
+        instance.step(choose(instance, env.ActionType.DRAW))
+        legacy = env.Action(0, env.ActionType.PASS_QIANGJIN, metadata={
+            "window": "current_only", "declined": "SANJINDAO", "continue_play": True,
+        })
+        forged = env.Action.from_dict(legacy.to_dict())
+        forged.metadata["draw_metadata"] = {"source": "wall_head", "drawn_tile": "E"}
+        with self.assertRaisesRegex(ValueError, "Illegal action"):
+            instance.step(forged)
+        expected = choose(instance, env.ActionType.PASS_QIANGJIN)
+        passed, _ = instance.step(legacy)
+        self.assertEqual(passed.last_action, expected.to_dict())
+        instance.step(choose(instance, env.ActionType.DISCARD))
+
     def test_sanjindao_pass_closes_current_prompt_but_later_draw_reopens(self):
         state = scenario("AFTER_DRAW", hand=["P9"] * 3 + HAND[2:])
         state.last_action = env.Action(
