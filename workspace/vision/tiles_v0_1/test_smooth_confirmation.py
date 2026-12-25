@@ -54,3 +54,35 @@ class SmoothConfirmationTests(unittest.TestCase):
             self.assertNotIn(key, report)
         for row in report["predictions"]:
             self.assertNotIn("smooth_confidence", row)
+
+    def test_template_exclusion_preserves_queries(self):
+        from .evaluate_tiles import _group_key
+        from .labels import approved_labels
+
+        root = Path(__file__).resolve().parents[3] / "dataset/tiles_runtime_v0_2"
+        if not (root / "labels.jsonl").exists():
+            self.skipTest("Runtime development labels unavailable")
+        labels = [r for r in approved_labels(root) if not r.get("gold_skin_only")]
+        groups = sorted({_group_key(r) for r in labels})
+        with self.assertRaisesRegex(ValueError, "Unknown template"):
+            evaluate_template_dataset(root, excluded_template_groups=["bad-group"])
+        with self.assertRaisesRegex(ValueError, "two remaining"):
+            evaluate_template_dataset(root, excluded_template_groups=groups[1:])
+        removed = groups[:2]
+        result = evaluate_template_dataset(
+            root, template_scope="same_region", excluded_template_groups=removed,
+        )
+        self.assertEqual(result["excluded_template_groups"], removed)
+        self.assertEqual(result["excluded_template_labels"], sum(
+            _group_key(r) in removed for r in labels
+        ))
+        rows = result["predictions"] + result["unscorable"]
+        self.assertCountEqual([r["image"] for r in rows], [r["image"] for r in labels])
+        for row in rows:
+            tile = row.get("true_tile", row.get("tile_id"))
+            eligible = any(
+                _group_key(r) not in removed and _group_key(r) != row["group"]
+                and r["region"] == row["region"] and r["tile_id"] == tile
+                for r in labels
+            )
+            self.assertEqual(eligible, "predicted_tile" in row)
