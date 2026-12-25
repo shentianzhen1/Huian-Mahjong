@@ -211,6 +211,12 @@ RULE_REGISTRY = MappingProxyType({
         EvidenceStatus.CONFIRMED, 1, False, ImpactLevel.CRITICAL,
         ("target_room_setting", "player_confirmation"), "huian.rules.engine",
     ),
+    "fan.ordinary_wildcard_decomposition": _record(
+        "fan.ordinary_wildcard_decomposition", RuleDomain.FAN,
+        EvidenceStatus.CONFIRMED, 1, "MAX_TOTAL_FAN", ImpactLevel.HIGH,
+        ("player_2026-09-18",), "huian.rules.fan",
+        note="Include gold substitutions for available sequence tiles; abstain on truncation.",
+    ),
     "settlement.ordinary_pinghu_multiplier": _record(
         "settlement.ordinary_pinghu_multiplier", RuleDomain.SETTLEMENT,
         EvidenceStatus.CONFIRMED, 1, 1, ImpactLevel.CRITICAL,

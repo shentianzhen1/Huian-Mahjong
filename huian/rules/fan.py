@@ -177,7 +177,7 @@ class FanAggregator:
 
         if hu_result is None:
             hu_result = self.rules.analyze_hu(
-                hand, gold_tile, open_melds=len(melds), max_decompositions=64
+                hand, gold_tile, open_melds=len(melds)
             )
         if not hu_result.legal or not hu_result.decompositions:
             raise ValueError("Fan aggregation requires a legal structural Hu")
@@ -342,4 +342,3 @@ class FanAggregator:
             selected_decomposition_index=selected_index,
             selection_policy=selection_policy,
         )
-

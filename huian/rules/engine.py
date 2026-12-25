@@ -291,13 +291,13 @@ class HuianRules:
         return HuContext(source_aliases[win_type], winning_tile, kong_kind)
 
     def analyze_hu(self, hand, gold_tile=None, open_melds=0, win_type="zimo",
-                   max_decompositions=64, *, win_context=None, winning_tile=None,
+                   max_decompositions=128, *, win_context=None, winning_tile=None,
                    kong_kind=None):
         """Return ordinary structural Hu splits without inferring fan or special Hu.
 
         The legacy solver has a result cap. ``may_be_truncated`` warns callers
         when the cap was reached so scoring code never mistakes this for a full
-        enumeration.
+        enumeration. The default leaves room for alternative gold placements.
         """
         self._validate_hand(hand, gold_tile)
         nonnegative_int(open_melds, "open_melds")

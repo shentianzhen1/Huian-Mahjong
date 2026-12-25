@@ -4,6 +4,7 @@ import unittest
 
 from huian import HuianRules
 from huian.rules import EvidenceStatus
+from huian.rules.registry import DEFAULT_RULE_SNAPSHOT
 from huian._legacy import env
 
 
@@ -65,6 +66,7 @@ class FanAggregatorTests(unittest.TestCase):
 
         self.assertTrue(result.complete)
         self.assertEqual(result.fan, 3)
+        self.assertEqual(self.rules.aggregate_fan(hand, gold_tile="P9").fan, 3)
         self.assertTrue(any(
             ("GOLD", "GOLD", "GOLD") in split.groups for split in hu.decompositions
         ))
@@ -171,6 +173,21 @@ class FanAggregatorTests(unittest.TestCase):
         self.assertEqual(result.fan, 10)  # 8 flowers + honor concealed triplet2
         self.assertIn(("flowers", 8),
                       [(item.category, item.fan) for item in result.components])
+
+    def test_reordered_gold_splits_do_not_exhaust_scoring_limit(self):
+        hand = [
+            "M2", "M2", "M3", "M3", "M4", "M5", "M5", "M5", "M5",
+            "M6", "M6", "M7", "M7", "M7", "M7", "P9", "P9",
+        ]
+        hu = self.rules.analyze_hu(hand, gold_tile="P9")
+        self.assertFalse(hu.may_be_truncated)
+        splits = {(d.pair, tuple(sorted(d.groups))) for d in hu.decompositions}
+        self.assertEqual(len(splits), len(hu.decompositions))
+        result = self.rules.aggregate_fan(hand, gold_tile="P9", hu_result=hu)
+        self.assertEqual(result.fan, 4)
+
+        policy = DEFAULT_RULE_SNAPSHOT.require_confirmed("fan.ordinary_wildcard_decomposition")
+        self.assertEqual(result.selection_policy, policy.value)
 
     def test_multiple_legal_decompositions_choose_maximum_total_fan(self):
         hand = [

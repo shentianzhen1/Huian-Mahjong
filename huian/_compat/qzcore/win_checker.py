@@ -1,6 +1,7 @@
 
 from functools import lru_cache
 from collections import Counter
+from itertools import combinations
 from .tiles import BASE_TILES, is_suited, suit_rank, index_tile, tile_index, validate_tile_multiset, CN
 
 def _load_default_rules():
@@ -79,7 +80,17 @@ def winning_decompositions(tiles, gold_tile=None, open_melds=0, max_solutions=20
             groups = (("GOLD", "GOLD", "GOLD"),) * groups_left
             return (groups,)
 
-        out = []
+        out = {}
+
+        def add_splits(group, remaining, gold_left):
+            for tail in solve_groups(tuple(remaining), gold_left, groups_left - 1):
+                split = (group,) + tail
+                # Reordering melds must not consume the scoring limit.
+                key = frozenset(Counter(split).items())
+                out.setdefault(key, split)
+                if len(out) >= max_solutions:
+                    return True
+            return False
 
         # Triplet using natural copies + gold fill
         need = max(0, 3-counts_l[i])
@@ -88,33 +99,24 @@ def winning_decompositions(tiles, gold_tile=None, open_melds=0, max_solutions=20
             newc = counts_l[:]
             newc[i] -= use_nat
             group = tuple([index_tile(i)]*use_nat + ["GOLD"]*need)
-            for tail in solve_groups(tuple(newc), g-need, groups_left-1):
-                out.append((group,) + tail)
-                if len(out) >= max_solutions:
-                    return tuple(out)
+            if add_splits(group, newc, g - need):
+                return tuple(out.values())
 
-        # Sequences containing the lowest natural tile; missing members may be gold.
+        # Anchor the lowest tile, but allow gold to spare other tiles for natural triplets.
         for ids in _sequence_starts_for_index(i):
-            newc = counts_l[:]
-            group = []
-            missing = 0
-            consumed_i = False
-            for j in ids:
-                if newc[j] > 0:
-                    newc[j] -= 1
-                    group.append(index_tile(j))
-                    if j == i:
-                        consumed_i = True
-                else:
-                    missing += 1
-                    group.append("GOLD")
-            if consumed_i and missing <= g:
-                for tail in solve_groups(tuple(newc), g-missing, groups_left-1):
-                    out.append((tuple(group),) + tail)
-                    if len(out) >= max_solutions:
-                        return tuple(out)
+            available = [j for j in ids if j != i and counts_l[j]]
+            missing = 2 - len(available)
+            for gold_used in range(missing, min(g, 2) + 1):
+                for others in combinations(available, 2 - gold_used):
+                    naturals = (i, *others)
+                    newc = counts_l[:]
+                    for j in naturals:
+                        newc[j] -= 1
+                    group = tuple(index_tile(j) if j in naturals else "GOLD" for j in ids)
+                    if add_splits(group, newc, g - gold_used):
+                        return tuple(out.values())
 
-        return tuple(out)
+        return tuple(out.values())
 
     # Pair from two naturals
     counts_l = list(counts)
