@@ -54,9 +54,15 @@ class VideoReferencePolicyTests(unittest.TestCase):
                     video.write_bytes(b'test')
                     result = run_video_test(video, dataset_root='unused', reference_packet='explicit.json',
                         public_reader=SimpleNamespace(read_window=public_read))
-                self.assertEqual([row['display_allowed'] for row in result['rows']], [True, False, True])
-                self.assertIsNone(result['rows'][1]['snapshot']['gold_tile'])
-                self.assertIn('replay_hand_boundary_unconfirmed', result['rows'][1]['hint']['issues'])
+                missing = getattr(pending, "hand_number", None) is None
+                self.assertEqual([row['display_allowed'] for row in result['rows']], [True, missing, True])
+                middle = result['rows'][1]
+                if missing:
+                    self.assertTrue(middle['basic_without_hand_number'])
+                    self.assertEqual(middle['snapshot']['gold_tile'], 'M4')
+                else:
+                    self.assertIsNone(middle['snapshot']['gold_tile'])
+                    self.assertIn('replay_hand_boundary_unconfirmed', middle['hint']['issues'])
                 self.assertEqual(result['rows'][2]['snapshot']['gold_tile'], 'S8')
 
     def test_trial_pipeline_is_shared_and_confirms_current_hand(self):
