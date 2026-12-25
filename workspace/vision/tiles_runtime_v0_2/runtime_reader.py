@@ -278,6 +278,10 @@ def _classify_runtime_component(
         evidence = classifier.trial_dot_ink(crop, prediction.tile_id)
         if evidence and evidence["score"] >= confidence_threshold:
             item["trial_dot_ink"] = evidence
+        elif hasattr(classifier, "trial_scaled_ink"):
+            scaled = classifier.trial_scaled_ink(crop, prediction.tile_id)
+            if scaled and scaled["score"] >= confidence_threshold:
+                item["trial_scaled_ink"] = scaled
     item.update({
         "classification_crop_bbox": list(crop_bbox),
         "candidate_tile_id": prediction.tile_id,
@@ -363,6 +367,7 @@ def _gold_identity_observations(
             gold_skin_covered=gold_skin_covered,
         )
         observations.append({
+            **({"trial_scaled_ink": classified["trial_scaled_ink"]} if "trial_scaled_ink" in classified else {}),
             **({"trial_dot_ink": classified["trial_dot_ink"]} if "trial_dot_ink" in classified else {}),
             "frame": frame,
             "candidate_tile_id": classified.get("candidate_tile_id"),
