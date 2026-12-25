@@ -96,6 +96,8 @@ def with_private_hand_packet(resources, manifest_path):
     from .neutral_face_feature_probe import neutral
     neutral_features = []
     inner_features = []
+    from .opened_gold_references import ink_face
+    ink_bank = []
     # Use exactly the already session-filtered training labels, never all labels.
     for label in resources.get('training_labels', ()):
         if label.get('gold_skin_only') or label['region'] not in {'hand_region', 'draw_region', 'draw_visual'}:
@@ -105,6 +107,7 @@ def with_private_hand_packet(resources, manifest_path):
             if Path(label['image']).parts[:1] != ('templates',):
                 x, y, width, height = label['bbox']
                 crop = crop.crop((x, y, x + width, y + height))
+        ink_bank.append((label['tile_id'], ink_face(crop)))
         neutral_features.append((label['tile_id'], neutral(crop)))
         inner_features.append((label['tile_id'], neutral(crop, trim_edges=True)))
     features = []
@@ -139,7 +142,7 @@ def with_private_hand_packet(resources, manifest_path):
         ordinary = BatchedOrdinaryClassifier(ordinary)
     if opened_gold_features:
         from .opened_gold_references import OpenedGoldReferenceClassifier
-        ordinary = OpenedGoldReferenceClassifier(ordinary, opened_gold_features)
+        ordinary = OpenedGoldReferenceClassifier(ordinary, opened_gold_features, ink_bank)
     if concealed_gold_features:
         from .concealed_gold_references import ConcealedGoldReferenceClassifier
         ordinary = ConcealedGoldReferenceClassifier(ordinary, concealed_gold_features)
