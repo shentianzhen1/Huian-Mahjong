@@ -26,9 +26,9 @@ class BasicHandContinuityTests(unittest.TestCase):
         self.pipeline.hand_boundary_pending = True
         self.pipeline.continuity.observe(unreadable(), True)
 
-    def test_gap_needs_two_fresh_reads_and_never_grants_public_counts(self):
+    def test_gap_keeps_current_votes_and_never_grants_public_counts(self):
         self.begin_gap()
-        self.assertFalse(self.read(9, 1.6).display_allowed)
+        self.assertTrue(self.read(9, 1.6).display_allowed)
         result = self.read(12, 1.9)
         self.assertTrue(result.display_allowed)
         self.assertTrue(self.pipeline.continuity.basic)
@@ -36,7 +36,7 @@ class BasicHandContinuityTests(unittest.TestCase):
         self.assertFalse(result.hint.visible_remainders_used)
         self.assertFalse(result.opening_fact.state_tracker_ready)
         self.assertFalse(result.safe_for_executor)
-        self.assertFalse(self.read(15, 3.31).display_allowed)
+        self.assertTrue(self.read(15, 3.31).display_allowed)
 
     def test_manual_selection_is_scoped_and_reset_breaks_continuity(self):
         self.begin_gap(manual=True)
@@ -49,7 +49,7 @@ class BasicHandContinuityTests(unittest.TestCase):
     def test_missing_automatic_gold_cannot_use_opening_memory(self):
         self.begin_gap()
         self.assertFalse(self.read(9, 1.6, include_gold=False).display_allowed)
-        self.assertIsNone(self.pipeline.continuity.anchor)
+        self.assertFalse(self.pipeline.continuity.basic)
 
     def test_different_gold_or_capture_scope_revokes_confirmation(self):
         for change in (dict(gold="M4"), dict(epoch=3), dict(session="other")):
@@ -57,22 +57,32 @@ class BasicHandContinuityTests(unittest.TestCase):
                 self.pipeline = RuntimeAdvicePipeline(stability_tracker=LiveSnapshotStability())
                 self.begin_gap(manual=True)
                 self.assertFalse(self.read(9, 1.6, **change).display_allowed)
-                self.assertIsNone(self.pipeline.continuity.anchor)
+                self.assertFalse(self.pipeline.continuity.basic)
 
-    def test_conflicted_number_and_ocr_errors_are_not_missing_digits(self):
-        for observation in (None, SimpleNamespace(hand_number=3, hand_votes=1),
-                            SimpleNamespace(hand_number=None, issues=("hand_consensus",))):
+    def test_no_previous_hint_or_number_required(self):
+        for observation in (None, unreadable(), SimpleNamespace(hand_number=None, issues=("hand_consensus",))):
+            self.setUp()
+            self.pipeline.hand_boundary_pending = True
+            self.pipeline.continuity.observe(observation, True)
+            self.assertFalse(self.read(9, 10.).display_allowed)
+            self.assertTrue(self.read(12, 10.3).display_allowed)
+            self.assertFalse(self.read(15, 30., gold="M4").display_allowed)
+            self.assertTrue(self.read(18, 30.3, gold="M4").display_allowed)
+
+    def test_positive_boundary_signals_isolate_previous_hand(self):
+        for observation in (SimpleNamespace(hand_number=3, hand_votes=1),
+                            SimpleNamespace(hand_number=None, issues=("score_changed_inside_hand",))):
             self.pipeline = RuntimeAdvicePipeline(stability_tracker=LiveSnapshotStability())
             self.begin_gap()
             self.pipeline.continuity.observe(observation, True)
             self.assertFalse(self.read(9, 1.6).display_allowed)
             self.assertFalse(self.read(12, 1.9).display_allowed)
 
-    def test_live_binding_uses_same_policy_but_keeps_votes_separate(self):
+    def test_live_binding_uses_same_policy_but_retains_fresh_votes(self):
         self.begin_gap()
         with self.pipeline.bind():
-            for frame, allowed in ((9, False), (12, True)):
+            for frame, allowed in ((9, True), (12, True)):
                 report = runtime_report(frames=(frame-2, frame-1, frame))
                 result = evaluate_runtime_report(report, captured=frame / 6., experimental=True)
                 self.assertEqual(result.display_allowed, allowed)
-        self.assertEqual(self.pipeline.stability_tracker._last_frame, 6)
+        self.assertEqual(self.pipeline.stability_tracker._last_frame, 12)

@@ -923,7 +923,8 @@ def run_video_test(
             }
 
         original_burst = burst
-        if nearby and runtime_resources is not None and gold_hand_number is not None and not pending:
+        if (nearby and runtime_resources is not None and reference_packet is not None
+                and (not pending or replay_advice_kwargs["pipeline"].continuity.unreadable)):
             detector = runtime_resources.get("geometry_detector")
             if detector is not None:
                 burst = _retry_layout(burst, nearby, session, detector, geometry_cache)

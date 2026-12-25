@@ -1,5 +1,4 @@
 """Shared read-only Runtime -> snapshot -> structural advisory boundary."""
-from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -111,14 +110,12 @@ def public_hand_boundary_pending(trusted_hand, observation):
 
 @dataclass
 class HandContinuity:
-    """One recent confirmed hand. Never fill a missing slot or inherit a new Gold."""
-    anchor: object = None
+    """Keep opening memory isolated while the optional hand label is unavailable."""
     unreadable: bool = False
     basic: bool = False
     temporary: LiveSnapshotStability = field(default_factory=LiveSnapshotStability)
 
     def clear(self):
-        self.anchor = None
         self.basic = False
         self.temporary.reset()
 
@@ -127,42 +124,30 @@ class HandContinuity:
         if not pending:
             self.temporary.reset()
         self.unreadable = bool(
-            pending and observation is not None
-            and getattr(observation, "hand_number", None) is None
-            and "hand_unreadable" in (getattr(observation, "issues", ()) or ())
-            and not set(observation.issues).intersection({
-                "hand_consensus", "score_changed_inside_hand", "remaining_increased_inside_hand",
+            pending and getattr(observation, "hand_number", None) is None
+            and not set(getattr(observation, "issues", ()) or ()).intersection({
+                "score_changed_inside_hand", "remaining_increased_inside_hand",
             })
         )
         if pending and not self.unreadable:
             self.clear()
 
     def permits(self, current, manual, report):
-        old = self.anchor
         # The adapter uses component_conflict for both zero and multiple
         # indicators. A manual selection can cover absence, not ambiguity.
         gold_count = sum(c.get("region_candidate") == "gold"
                          for c in report.get("components", ()) if isinstance(c, dict))
-        if (not self.unreadable or old is None or not current.hand_trusted
+        if (not self.unreadable or not current.hand_trusted
                 or gold_count > 1
                 or any(i.startswith("runtime_gold_") and "conflict" in i
                        and not (gold_count == 0 and i == "runtime_gold_component_conflict")
                        for i in current.adapter_issues)
-                or not 0 < current.timestamp_seconds - old.timestamp_seconds <= 2.0
-                or (current.source_session, current.stream_epoch) != (old.source_session, old.stream_epoch)
-                or current.melds[0] != old.melds[0]
                 or any(t not in env.BASE_TILES for t in current.own_hand)):
             return False
-        if current.gold_trusted and current.gold_tile != old.gold_tile:
-            return False
-        if manual is not None:
-            if not manual.applies_to(current) or manual.tile_id != old.gold_tile:
-                return False
-        elif not current.gold_trusted:
-            return False
-        # Exact hand or one draw/discard. A replacement needs a fresh boundary.
-        before, after = Counter(old.own_hand), Counter(current.own_hand)
-        return sum((before - after).values()) + sum((after - before).values()) <= 1
+        if manual is None:
+            return current.gold_trusted
+        return manual.applies_to(current) and (
+            not current.gold_trusted or manual.tile_id == current.gold_tile)
 
 
 @dataclass(frozen=True)
@@ -225,7 +210,8 @@ def evaluate_runtime_report(
     if basic:
         # Do not consume or update opening memory during an OCR gap.
         tracker = None
-        stability_tracker = continuity.temporary
+        stability_tracker = (stability_tracker or _ACTIVE_STABILITY_TRACKER.get()
+                             or continuity.temporary)
         snapshot = replace(snapshot, river_trusted=(False, False),
                            adapter_issues=(*snapshot.adapter_issues, "basic_hand_number_unreadable"))
     elif pending:
@@ -280,10 +266,6 @@ def evaluate_runtime_report(
     hint = analyze_snapshot_shanten(snapshot)
     if continuity is not None:
         continuity.basic = basic and hint.allowed
-        if hint.allowed and experimental and not pending:
-            continuity.anchor = snapshot
-        elif not pending:
-            continuity.clear()
     return RuntimeAdvice(
         snapshot=snapshot,
         hint=hint,
