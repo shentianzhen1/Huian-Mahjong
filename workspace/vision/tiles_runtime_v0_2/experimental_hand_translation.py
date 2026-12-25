@@ -131,6 +131,8 @@ def with_private_hand_packet(resources, manifest_path):
             continue
         if role != 'hand':
             raise ValueError('Unknown reference role')
+        if row.get('role') == 'hand_reviewed_training' and row['truth'].startswith('S'):
+            ink_bank.append((row['truth'], ink_face(image)))
         features.append((row['truth'], _feature(image, region='concealed_identity')))
         neutral_features.append((row['truth'], neutral(image)))
         inner_features.append((row['truth'], neutral(image, trim_edges=True)))
