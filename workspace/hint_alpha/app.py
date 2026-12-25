@@ -187,6 +187,9 @@ class HintAlphaApp(tk.Tk):
         self.video_test_interval = tk.StringVar(value="AUTO")
         self.video_test_dense_sampling = tk.BooleanVar(value=False)
         self.video_test_reference_trial = tk.BooleanVar(value=False)
+        self.replay_gold_hand = tk.StringVar(value="1")
+        self.replay_gold_tile = tk.StringVar(value="自动")
+        self.replay_gold_choices = {self._display_tile(t): t for t in env.BASE_TILES}
         self.video_test_reference_packet = self.experimental_hand_packet
         self.video_test_reference_status = tk.StringVar(value=reference_message)
         self.video_test_source_status = tk.StringVar(value="尚未选择录像")
@@ -450,6 +453,16 @@ class HintAlphaApp(tk.Tk):
         ttk.Button(
             video_controls, text="选择录像", command=self.choose_video_test_file
         ).grid(row=0, column=6, padx=4)
+
+        gold_row = ttk.Frame(video_controls)
+        gold_row.grid(row=0, column=7, padx=4)
+        ttk.Label(gold_row, text="第").pack(side="left")
+        ttk.Combobox(gold_row, state="readonly", width=2, values=tuple(range(1, 9)),
+                     textvariable=self.replay_gold_hand).pack(side="left")
+        ttk.Label(gold_row, text="局金牌").pack(side="left")
+        ttk.Combobox(gold_row, state="readonly", width=6,
+                     values=("自动", *self.replay_gold_choices),
+                     textvariable=self.replay_gold_tile).pack(side="left")
 
         self.video_test_auto_status = tk.StringVar(
             value="自动参数：从 0 秒开始 · 跑完整段录像 · 采样间隔自动"
@@ -798,6 +811,8 @@ class HintAlphaApp(tk.Tk):
         )
         if not path:
             return
+        self.replay_gold_tile.set("自动")
+        self.replay_gold_hand.set("1")
         self.video_test_path.set(path)
         try:
             from .video_test import (
@@ -882,6 +897,13 @@ class HintAlphaApp(tk.Tk):
                 raise ValueError("起始位置已超出录像的有效画面。")
             end = min(start + duration, total_duration) if duration else total_duration
             reference_packet = self._video_reference_packet()
+            manual_gold = {}
+            if self.replay_gold_tile.get() != "自动":
+                if reference_packet is None:
+                    raise ValueError("指定局号金牌需开启复盘试用识别并加载参考素材。")
+                manual_gold[int(self.replay_gold_hand.get())] = self.replay_gold_choices[
+                    self.replay_gold_tile.get()
+                ]
             interval = automatic_sample_interval(
                 meta, reference_trial=reference_packet is not None,
                 dense_sampling=self.video_test_dense_sampling.get(),
@@ -933,6 +955,7 @@ class HintAlphaApp(tk.Tk):
                 self.video_test_queue,
                 self.video_timeline_queue,
                 reference_packet,
+                manual_gold,
             ),
             daemon=True,
         )
@@ -955,6 +978,7 @@ class HintAlphaApp(tk.Tk):
         output_queue,
         timeline_queue,
         reference_packet,
+        manual_gold=None,
     ):
         def emit(message):
             try:
@@ -1001,6 +1025,7 @@ class HintAlphaApp(tk.Tk):
                 stop_event=stop_event,
                 on_window=on_window,
                 reference_packet=reference_packet,
+                **({"manual_gold_by_hand": manual_gold} if manual_gold else {}),
             )
             emit(("done", result))
         except Exception as exc:

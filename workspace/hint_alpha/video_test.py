@@ -597,8 +597,17 @@ def run_video_test(
     stop_event=None,
     on_window=None,
     reference_packet=None,
+    manual_gold_by_hand=None,
 ):
     """Run original video pixels through Runtime Vision and PublicState OCR."""
+    manual_gold_by_hand = dict(manual_gold_by_hand or {})
+    if manual_gold_by_hand:
+        from huian._legacy import env
+        if reference_packet is None or any(
+            type(hand) is not int or not 1 <= hand <= 8 or tile not in env.BASE_TILES
+            for hand, tile in manual_gold_by_hand.items()
+        ):
+            raise ValueError("Manual replay gold requires trial references and valid hand/tile pairs")
     run_started = time.perf_counter()
     path = Path(path)
     source = probe_video(path)
@@ -625,6 +634,9 @@ def run_video_test(
         }
     )
 
+    if manual_gold_by_hand:
+        source["manual_gold_by_hand"] = {str(k): v for k, v in manual_gold_by_hand.items()}
+        source["manual_gold_applied"] = []
     ocr_caches = ()
     if public_reader is None:
         from workspace.vision.tiles_v0_1.public_state_reader import PublicStateReader
@@ -828,6 +840,12 @@ def run_video_test(
                 reset_reason = "initial_hand" if gold_hand_number is None else "sequential_hand"
                 replay_advice_kwargs["pipeline"].reset()
                 gold_hand_number = attempt_observation.hand_number
+                if gold_hand_number in manual_gold_by_hand:
+                    replay_advice_kwargs["pipeline"].select_manual_gold(
+                        manual_gold_by_hand[gold_hand_number], source_session=session,
+                        stream_epoch=0,
+                    )
+                    source["manual_gold_applied"].append(gold_hand_number)
                 previous_captured = None
 
             # Pause before either identity read can update opening memory.
