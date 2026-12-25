@@ -363,14 +363,15 @@ class HuianRules:
             raise ValueError("Ting context must not preselect a winning tile")
         waits = []
         for tile in core.BASE_TILES:
-            physical_copies = 3 if tile == gold_tile else 4
+            physical_copies = self.MAX_PLAYABLE_GOLD_COPIES if tile == gold_tile else 4
             remaining = physical_copies - hand.count(tile) - visible_tiles.count(tile)
+            if remaining <= 0:
+                continue
             context = win_context.with_winning_tile(tile) if win_context is not None else None
             kwargs = {"win_context": context} if context is not None else {}
             if win_type in ("pinghu", "discard", "rob_kong"):
                 kwargs["winning_tile"] = tile
-            if remaining and self.can_win([*hand, tile], gold_tile, open_melds,
-                                          win_type, **kwargs):
+            if self.can_win([*hand, tile], gold_tile, open_melds, win_type, **kwargs):
                 waits.append({"tile": tile, "remaining": remaining})
         return waits
 

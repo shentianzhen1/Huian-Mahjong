@@ -336,6 +336,14 @@ class HuianRulesTests(unittest.TestCase):
                                winning_tile="M1")
         )
 
+    def test_ting_only_lists_drawable_gold(self):
+        for visible, expected in ((2, {"M1": 3, "P9": 1}), (3, {"M1": 3}), (4, {"M1": 3})):
+            with self.subTest(visible=visible):
+                waits = self.rules.ting_tiles(
+                    ["M1"], gold_tile="P9", open_melds=5, visible_tiles=["P9"] * visible
+                )
+                self.assertEqual({w["tile"]: w["remaining"] for w in waits}, expected)
+
     def test_visible_fifth_copy_rejected(self):
         with self.assertRaises(ValueError):
             self.rules.ting_tiles(["M1"] * 3, visible_tiles=["M1"] * 2)
