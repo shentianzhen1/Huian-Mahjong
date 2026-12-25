@@ -54,8 +54,8 @@ class LiveHintAlphaApp(shell.HintAlphaApp):
         self._update_gold_hand_boundary(observation)
         return result
 
-    def _public_state_failed(self):
-        self._update_gold_hand_boundary(None)
+    def _public_state_failed(self, observation=None):
+        self._update_gold_hand_boundary(observation)
 
     def _update_gold_hand_boundary(self, observation):
         # stream_epoch is a capture generation, not a Mahjong-hand identifier.
@@ -75,6 +75,7 @@ class LiveHintAlphaApp(shell.HintAlphaApp):
             self._gold_hand_number = observation.hand_number
             self._refresh_manual_gold()
         pipeline.hand_boundary_pending = public_hand_boundary_pending(self._gold_hand_number, observation)
+        pipeline.continuity.observe(observation, pipeline.hand_boundary_pending)
         if boundary or was_pending != pipeline.hand_boundary_pending:
             # Queued reads and partial bursts from before confirmation cannot
             # seed the next hand, even if their capture epoch is unchanged.
@@ -84,6 +85,9 @@ class LiveHintAlphaApp(shell.HintAlphaApp):
                 frames.clear()
             if pipeline.stability_tracker is not None:
                 pipeline.stability_tracker.reset()
+        if (pipeline.hand_boundary_pending and was_pending
+                and pipeline.continuity.unreadable and pipeline.continuity.anchor is not None):
+            return
         if boundary or pipeline.hand_boundary_pending:
             reason = ('局号尚未确认，等待当前局重新确认。' if pipeline.hand_boundary_pending
                       else '局号已确认，等待新的手牌画面。')

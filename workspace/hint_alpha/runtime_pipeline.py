@@ -1,4 +1,5 @@
 """Shared read-only Runtime -> snapshot -> structural advisory boundary."""
+from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -23,6 +24,7 @@ _ACTIVE_OPENING_TRACKER: ContextVar[LiveOpeningTracker | None] = ContextVar(
 _ACTIVE_STABILITY_TRACKER: ContextVar[LiveSnapshotStability | None] = ContextVar(
     "hint_alpha_active_stability_tracker", default=None,
 )
+_ACTIVE_CONTINUITY = ContextVar('hint_alpha_continuity', default=None)
 _ACTIVE_MANUAL_GOLD = ContextVar('hint_alpha_manual_gold', default=None)
 _ACTIVE_HAND_SOURCE_TRIAL = ContextVar('hint_alpha_hand_source_trial', default=False)
 _ACTIVE_HAND_BOUNDARY_PENDING = ContextVar('hint_alpha_hand_boundary_pending', default=False)
@@ -56,6 +58,9 @@ def interrupt_runtime_observations():
     classification burst. Keep Gold memory and conflicts until a trusted reset.
     Stateless callers have no confirmation streak to interrupt.
     """
+    continuity = _ACTIVE_CONTINUITY.get()
+    if continuity is not None:
+        continuity.clear()
     tracker = _ACTIVE_STABILITY_TRACKER.get()
     if tracker is not None:
         tracker.reset()
@@ -104,6 +109,62 @@ def public_hand_boundary_pending(trusted_hand, observation):
         and observation.hand_number == trusted_hand))
 
 
+@dataclass
+class HandContinuity:
+    """One recent confirmed hand. Never fill a missing slot or inherit a new Gold."""
+    anchor: object = None
+    unreadable: bool = False
+    basic: bool = False
+    temporary: LiveSnapshotStability = field(default_factory=LiveSnapshotStability)
+
+    def clear(self):
+        self.anchor = None
+        self.basic = False
+        self.temporary.reset()
+
+    def observe(self, observation, pending):
+        self.basic = False
+        if not pending:
+            self.temporary.reset()
+        self.unreadable = bool(
+            pending and observation is not None
+            and getattr(observation, "hand_number", None) is None
+            and "hand_unreadable" in (getattr(observation, "issues", ()) or ())
+            and not set(observation.issues).intersection({
+                "hand_consensus", "score_changed_inside_hand", "remaining_increased_inside_hand",
+            })
+        )
+        if pending and not self.unreadable:
+            self.clear()
+
+    def permits(self, current, manual, report):
+        old = self.anchor
+        # The adapter uses component_conflict for both zero and multiple
+        # indicators. A manual selection can cover absence, not ambiguity.
+        gold_count = sum(c.get("region_candidate") == "gold"
+                         for c in report.get("components", ()) if isinstance(c, dict))
+        if (not self.unreadable or old is None or not current.hand_trusted
+                or gold_count > 1
+                or any(i.startswith("runtime_gold_") and "conflict" in i
+                       and not (gold_count == 0 and i == "runtime_gold_component_conflict")
+                       for i in current.adapter_issues)
+                or not 0 < current.timestamp_seconds - old.timestamp_seconds <= 2.0
+                or (current.source_session, current.stream_epoch) != (old.source_session, old.stream_epoch)
+                or current.melds[0] != old.melds[0]
+                or any(t not in env.BASE_TILES for t in current.own_hand)):
+            return False
+        if current.gold_trusted and current.gold_tile != old.gold_tile:
+            return False
+        if manual is not None:
+            if not manual.applies_to(current) or manual.tile_id != old.gold_tile:
+                return False
+        elif not current.gold_trusted:
+            return False
+        # Exact hand or one draw/discard. A replacement needs a fresh boundary.
+        before, after = Counter(old.own_hand), Counter(current.own_hand)
+        return sum((before - after).values()) + sum((after - before).values()) <= 1
+
+
 @dataclass(frozen=True)
 class RuntimeAdvice:
     snapshot: object
@@ -125,6 +186,7 @@ def evaluate_runtime_report(
     manual_gold: ManualGoldSelection | None = None,
     allow_unvalidated_hand_sources=None,
     hand_boundary_pending=None,
+    continuity=None,
 ):
     """Evaluate one Runtime burst without enabling any action path.
 
@@ -154,7 +216,21 @@ def evaluate_runtime_report(
     snapshot = current_snapshot_from_runtime(adapter_report, timestamp_seconds=captured)
     pending = (_ACTIVE_HAND_BOUNDARY_PENDING.get() if hand_boundary_pending is None
                else hand_boundary_pending)
-    if pending:
+    continuity = continuity or _ACTIVE_CONTINUITY.get()
+    manual_gold = manual_gold or _ACTIVE_MANUAL_GOLD.get()
+    basic = bool(pending and experimental and continuity is not None
+                 and continuity.permits(snapshot, manual_gold, report))
+    if continuity is not None:
+        continuity.basic = False
+    if basic:
+        # Do not consume or update opening memory during an OCR gap.
+        tracker = None
+        stability_tracker = continuity.temporary
+        snapshot = replace(snapshot, river_trusted=(False, False),
+                           adapter_issues=(*snapshot.adapter_issues, "basic_hand_number_unreadable"))
+    elif pending:
+        if continuity is not None:
+            continuity.clear()
         # Preserve the old hand's opening memory internally, but neither use it
         # nor let a possibly new hand prime opening/identity trackers.
         snapshot = replace(snapshot, gold_tile=None, gold_trusted=False,
@@ -170,7 +246,6 @@ def evaluate_runtime_report(
     if trial_tiles:
         snapshot = replace(snapshot, river_trusted=(False, False),
             adapter_issues=(*snapshot.adapter_issues, 'experimental_hand_sources_unvalidated'))
-    manual_gold = manual_gold or _ACTIVE_MANUAL_GOLD.get()
     gold_trial_active = bool(trial_gold)
     if manual_gold is not None and manual_gold.applies_to(snapshot):
         snapshot, opening_fact = manual_gold.apply(snapshot)
@@ -190,6 +265,9 @@ def evaluate_runtime_report(
             tracker._experimental_reference_scope = None
         gold_trial_active = bool(trial and experimental and snapshot.gold_trusted
             and getattr(tracker, '_experimental_reference_scope', None) == scope)
+    if basic:
+        opening_fact = replace(opening_fact, state_tracker_ready=False,
+                               safe_for_environment_state=False, safe_for_executor=False)
     if gold_trial_active:
         snapshot = replace(snapshot, river_trusted=(False, False),
             adapter_issues=(*snapshot.adapter_issues, 'experimental_gold_sources_unvalidated'))
@@ -200,6 +278,12 @@ def evaluate_runtime_report(
     if stability_tracker is not None:
         snapshot = stability_tracker.update(snapshot, report)
     hint = analyze_snapshot_shanten(snapshot)
+    if continuity is not None:
+        continuity.basic = basic and hint.allowed
+        if hint.allowed and experimental and not pending:
+            continuity.anchor = snapshot
+        elif not pending:
+            continuity.clear()
     return RuntimeAdvice(
         snapshot=snapshot,
         hint=hint,
@@ -222,6 +306,7 @@ class RuntimeAdvicePipeline:
     manual_gold: ManualGoldSelection | None = None
     allow_unvalidated_hand_sources: bool = False
     hand_boundary_pending: bool = False
+    continuity: HandContinuity = field(default_factory=HandContinuity)
 
     def select_manual_gold(self, tile_id, *, source_session, stream_epoch):
         if tile_id not in env.BASE_TILES:
@@ -234,6 +319,7 @@ class RuntimeAdvicePipeline:
 
     def reset(self, *, preserve_manual_gold=False) -> None:
         """Forget all persisted opening facts at a trusted boundary."""
+        self.continuity = HandContinuity()
         self.opening_tracker.reset()
         if not preserve_manual_gold:
             self.manual_gold = None
@@ -243,6 +329,7 @@ class RuntimeAdvicePipeline:
     @contextmanager
     def bind(self):
         """Bind this pipeline only for the current synchronous UI evaluation."""
+        continuity_token = _ACTIVE_CONTINUITY.set(self.continuity)
         token = _ACTIVE_OPENING_TRACKER.set(self.opening_tracker)
         stability_token = _ACTIVE_STABILITY_TRACKER.set(self.stability_tracker)
         manual_token = _ACTIVE_MANUAL_GOLD.set(self.manual_gold)
@@ -251,6 +338,7 @@ class RuntimeAdvicePipeline:
         try:
             yield self
         finally:
+            _ACTIVE_CONTINUITY.reset(continuity_token)
             _ACTIVE_HAND_BOUNDARY_PENDING.reset(boundary_token)
             _ACTIVE_HAND_SOURCE_TRIAL.reset(trial_token)
             _ACTIVE_MANUAL_GOLD.reset(manual_token)
@@ -267,4 +355,5 @@ class RuntimeAdvicePipeline:
             manual_gold=self.manual_gold,
             allow_unvalidated_hand_sources=self.allow_unvalidated_hand_sources,
             hand_boundary_pending=self.hand_boundary_pending,
+            continuity=self.continuity,
         )
