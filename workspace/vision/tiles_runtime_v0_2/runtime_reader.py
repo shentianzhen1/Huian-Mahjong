@@ -368,6 +368,38 @@ def _gold_identity_observations(
     return observations
 
 
+def _red_action_pair(image):
+    """Visual cue only. Never infer a legal win from button colors."""
+    import numpy as np
+
+    w, h = image.size
+    if w < 320 or h < 144:
+        return False
+    # Normalize only the lower-right action strip, excluding the side menu.
+    strip = np.asarray(image.resize((160, 64), Image.Resampling.BILINEAR,
+        box=(w * .58, h * .54, w * .90, h * .81)))
+    r, g, b = cv2.split(strip)
+    red = ((r > 155) & (g < 105) & (b < 105)).astype(np.uint8)
+    white = (r > 140) & (g > 150) & (b > 120)
+    teal = (r < 70) & (g > 40) & (g > b)
+    for contour in cv2.findContours(red, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, width, height = cv2.boundingRect(contour)
+        if not (26 <= width <= 46 and 22 <= height <= 46
+                and .80 <= width / height <= 1.50):
+            continue
+        cx, cy = x + width // 2, y + height // 2
+        radius = width // 3
+        right = cx + round(width * 1.50)
+        if right + radius > strip.shape[1] or cy < radius or cy + radius > len(strip):
+            continue
+        def center(mask, column):
+            return mask[cy-radius:cy+radius, column-radius:column+radius].mean()
+        if (center(red, cx) > .40 and center(white, cx) > .035
+                and center(teal, right) > .25 and center(white, right) > .035):
+            return True
+    return False
+
+
 def read_stable_frames(
     images: Iterable[Image.Image],
     dataset_root: str | Path = "dataset/tiles_runtime_v0_2",
@@ -511,6 +543,7 @@ def read_stable_frames(
     ]
     return {
         **base,
+        "red_action_pair": _red_action_pair(image),
         "components": observations,
         "gold_identity_observations": gold_identity_observations,
         "concealed_tile_count": len(concealed),
