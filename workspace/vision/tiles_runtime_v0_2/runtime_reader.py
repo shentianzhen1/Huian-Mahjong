@@ -273,6 +273,11 @@ def _classify_runtime_component(
     ):
         tile_id = "UNKNOWN"
         reason = "class_missing_real_gold_skin_example"
+    if (component.region_candidate == "gold" and gold_skin
+            and reason == "below_confidence_threshold" and hasattr(classifier, "trial_dot_ink")):
+        evidence = classifier.trial_dot_ink(crop, prediction.tile_id)
+        if evidence and evidence["score"] >= confidence_threshold:
+            item["trial_dot_ink"] = evidence
     item.update({
         "classification_crop_bbox": list(crop_bbox),
         "candidate_tile_id": prediction.tile_id,
@@ -358,6 +363,7 @@ def _gold_identity_observations(
             gold_skin_covered=gold_skin_covered,
         )
         observations.append({
+            **({"trial_dot_ink": classified["trial_dot_ink"]} if "trial_dot_ink" in classified else {}),
             "frame": frame,
             "candidate_tile_id": classified.get("candidate_tile_id"),
             "tile_id": classified.get("tile_id", "UNKNOWN"),
