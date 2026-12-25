@@ -783,10 +783,15 @@ def run_video_test(
                 gold_hand_number = attempt_observation.hand_number
                 previous_captured = None
 
-            # Pause before either identity read can update opening memory.
-            pending = public_hand_boundary_pending(gold_hand_number, attempt_observation)
-            replay_advice_kwargs["pipeline"].hand_boundary_pending = pending
+            pipeline = replay_advice_kwargs["pipeline"]
             observed_hand = getattr(attempt_observation, "hand_number", None)
+            # Missing OCR permits current visible evidence only. An already
+            # suspected transition stays blocked until fresh consensus resolves it.
+            missing_hand = gold_hand_number is not None and observed_hand is None
+            pending = (pipeline.hand_boundary_pending if missing_hand else
+                       public_hand_boundary_pending(gold_hand_number, attempt_observation))
+            pipeline.hand_boundary_pending = pending
+            pipeline.require_visible_gold = missing_hand
             hand_votes = getattr(attempt_observation, "hand_votes", 0)
             pause_reason = None
             if pending:
@@ -803,6 +808,7 @@ def run_video_test(
                 "confirmed_hand": gold_hand_number,
                 "reset_reason": reset_reason,
                 "pending": pending,
+                "requires_visible_gold": missing_hand,
                 "pause_reason": pause_reason,
                 "last_observed_hand": observed_hand,
                 "last_hand_votes": hand_votes,

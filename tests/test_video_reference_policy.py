@@ -54,10 +54,28 @@ class VideoReferencePolicyTests(unittest.TestCase):
                     video.write_bytes(b'test')
                     result = run_video_test(video, dataset_root='unused', reference_packet='explicit.json',
                         public_reader=SimpleNamespace(read_window=public_read))
-                self.assertEqual([row['display_allowed'] for row in result['rows']], [True, False, True])
-                self.assertIsNone(result['rows'][1]['snapshot']['gold_tile'])
-                self.assertIn('replay_hand_boundary_unconfirmed', result['rows'][1]['hint']['issues'])
+                unreadable = isinstance(pending, Exception) or pending.hand_number is None
+                self.assertEqual([row['display_allowed'] for row in result['rows']],
+                                 [True, unreadable, True])
+                self.assertEqual(result['rows'][1]['snapshot']['gold_tile'],
+                                 'M4' if unreadable else None)
+                self.assertEqual('replay_hand_boundary_unconfirmed' in result['rows'][1]['hint']['issues'],
+                                 not unreadable)
                 self.assertEqual(result['rows'][2]['snapshot']['gold_tile'], 'S8')
+
+    def test_missing_hand_number_cannot_use_persisted_gold(self):
+        from tests.test_live_opening_tracker import runtime_report
+        from workspace.hint_alpha.runtime_pipeline import RuntimeAdvicePipeline
+
+        pipeline = RuntimeAdvicePipeline()
+        pipeline.evaluate(runtime_report(gold="S8"), captured=1, experimental=True)
+        pipeline.require_visible_gold = True
+        advice = pipeline.evaluate(runtime_report(include_gold=False), captured=2, experimental=True)
+        self.assertFalse(advice.display_allowed)
+        self.assertIsNone(advice.snapshot.gold_tile)
+        pipeline.require_visible_gold = False
+        recovered = pipeline.evaluate(runtime_report(include_gold=False), captured=3, experimental=True)
+        self.assertEqual(recovered.snapshot.gold_tile, "S8")
 
     def test_trial_pipeline_is_shared_and_confirms_current_hand(self):
         seen=[]
@@ -176,8 +194,8 @@ class VideoReferencePolicyTests(unittest.TestCase):
             score_pair: object = None
             issues: tuple = ()
         reads=[]
-        sequence=iter([Observation(2), Observation(None, 0, issues=("hand_unreadable",)),
-                       Observation(None, 1, issues=("hand_consensus",)), Observation(3)])
+        sequence=iter([Observation(2), Observation(3, 1, issues=("hand_consensus",)),
+                       Observation(None, 0, issues=("hand_unreadable",)), Observation(3)])
         def read(images, **kwargs):
             reads.append(len(reads))
             return SimpleNamespace(observation=next(sequence))
@@ -202,8 +220,8 @@ class VideoReferencePolicyTests(unittest.TestCase):
                          [True, True, False, False, True])
         boundaries = [row["gold_hand_boundary"] for row in result["public_rows"]]
         self.assertEqual([row["pause_reason"] for row in boundaries],
-                         [None, None, "hand_unreadable", "hand_not_confirmed", None])
-        self.assertEqual(boundaries[3]["last_hand_votes"], 1)
+                         [None, None, "hand_not_confirmed", "hand_unreadable", None])
+        self.assertEqual(boundaries[2]["last_hand_votes"], 1)
         self.assertEqual(boundaries[4]["last_observed_hand"], 3)
         intervals = result["public_state"]["hand_boundary_pause_intervals"]
         self.assertEqual(len(intervals), 1)

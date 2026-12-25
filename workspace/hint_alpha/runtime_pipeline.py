@@ -125,6 +125,7 @@ def evaluate_runtime_report(
     manual_gold: ManualGoldSelection | None = None,
     allow_unvalidated_hand_sources=None,
     hand_boundary_pending=None,
+    require_visible_gold=False,
 ):
     """Evaluate one Runtime burst without enabling any action path.
 
@@ -172,7 +173,9 @@ def evaluate_runtime_report(
             adapter_issues=(*snapshot.adapter_issues, 'experimental_hand_sources_unvalidated'))
     manual_gold = manual_gold or _ACTIVE_MANUAL_GOLD.get()
     gold_trial_active = bool(trial_gold)
-    if manual_gold is not None and manual_gold.applies_to(snapshot):
+    if require_visible_gold:
+        opening_fact = live_opening_fact_from_snapshot(snapshot)
+    elif manual_gold is not None and manual_gold.applies_to(snapshot):
         snapshot, opening_fact = manual_gold.apply(snapshot)
         gold_trial_active = False
     elif tracker is None:
@@ -222,6 +225,7 @@ class RuntimeAdvicePipeline:
     manual_gold: ManualGoldSelection | None = None
     allow_unvalidated_hand_sources: bool = False
     hand_boundary_pending: bool = False
+    require_visible_gold: bool = False
 
     def select_manual_gold(self, tile_id, *, source_session, stream_epoch):
         if tile_id not in env.BASE_TILES:
@@ -267,4 +271,5 @@ class RuntimeAdvicePipeline:
             manual_gold=self.manual_gold,
             allow_unvalidated_hand_sources=self.allow_unvalidated_hand_sources,
             hand_boundary_pending=self.hand_boundary_pending,
+            require_visible_gold=self.require_visible_gold,
         )
