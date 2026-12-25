@@ -899,6 +899,7 @@ def run_video_test(
             # Pause before either identity read can update opening memory.
             pending = public_hand_boundary_pending(gold_hand_number, attempt_observation)
             replay_advice_kwargs["pipeline"].hand_boundary_pending = pending
+            replay_advice_kwargs["pipeline"].continuity.observe(attempt_observation, pending)
             observed_hand = getattr(attempt_observation, "hand_number", None)
             hand_votes = getattr(attempt_observation, "hand_votes", 0)
             pause_reason = None
@@ -950,7 +951,11 @@ def run_video_test(
 
         # A newly readable hand must not expose advice with the previous
         # hand's carried Gold while fresh OCR cannot confirm the boundary.
-        if reference_packet is not None and replay_advice_kwargs['pipeline'].hand_boundary_pending:
+        if (reference_packet is not None and pending
+                and replay_advice_kwargs["pipeline"].continuity.basic and runtime["display_allowed"]):
+            runtime["basic_without_hand_number"] = True
+            runtime.pop("theoretical_discard_details", None)
+        elif reference_packet is not None and replay_advice_kwargs['pipeline'].hand_boundary_pending:
             runtime['hand_boundary_pending'] = True
             runtime['display_allowed'] = False
             runtime['hint'] = {
@@ -995,6 +1000,10 @@ def run_video_test(
         raise ValueError("Selected range contains fewer than three sampled frames")
 
     result = summarize_video_test(runtime_rows, public_rows, source)
+    if reference_packet is not None:
+        result["runtime"]["basic_without_hand_number_windows"] = sum(
+            row.get("basic_without_hand_number", False) for row in runtime_rows
+        )
     if nearby is not None:
         recovered = [row for row in runtime_rows if "layout_retry_original_frames" in row]
         result["runtime"]["layout_retry_windows"] = len(recovered)
