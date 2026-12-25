@@ -1,3 +1,4 @@
+from importlib.util import find_spec
 import unittest
 from unittest.mock import patch
 
@@ -6,6 +7,7 @@ from workspace.hint_alpha.runtime_pipeline import evaluate_runtime_report
 
 
 class ActionPromptPriorityTests(unittest.TestCase):
+    @unittest.skipUnless(find_spec("PIL") and find_spec("cv2"), "requires Vision extras")
     def test_pair_needs_two_buttons_and_text(self):
         from PIL import Image, ImageDraw
         from workspace.vision.tiles_runtime_v0_2.runtime_reader import _red_action_pair
