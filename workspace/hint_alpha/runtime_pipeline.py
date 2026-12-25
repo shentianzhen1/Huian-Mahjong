@@ -264,6 +264,11 @@ def evaluate_runtime_report(
     if stability_tracker is not None:
         snapshot = stability_tracker.update(snapshot, report)
     hint = analyze_snapshot_shanten(snapshot)
+    if (hint.allowed and hint.best_discards and report.get("red_action_pair") is True):
+        # A discard-derived shanten value would also imply an action here.
+        hint = replace(hint, phase="ACTION_PROMPT", best_discards=(), shanten=None,
+                       effective_tiles=(), visible_remainders_used=False,
+                       issues=(*hint.issues, "red_action_pair_check_win"))
     if continuity is not None:
         continuity.basic = basic and hint.allowed
     return RuntimeAdvice(
