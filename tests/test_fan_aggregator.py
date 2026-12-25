@@ -66,6 +66,7 @@ class FanAggregatorTests(unittest.TestCase):
 
         self.assertTrue(result.complete)
         self.assertEqual(result.fan, 3)
+        self.assertEqual(self.rules.aggregate_fan(hand, gold_tile="P9").fan, 3)
         self.assertTrue(any(
             ("GOLD", "GOLD", "GOLD") in split.groups for split in hu.decompositions
         ))
