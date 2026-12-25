@@ -771,6 +771,8 @@ class HintAlphaApp(tk.Tk):
         if not result.allowed:
             issue = ",".join(result.issues[:2]) or "snapshot_untrusted"
             self.turn_status.set(f"当前状态：UNKNOWN（{issue}）")
+        elif result.phase == "ACTION_PROMPT":
+            self.turn_status.set("当前状态：请先核对桌面操作按钮")
         elif result.phase == "PRE_DRAW":
             self.turn_status.set("当前状态：等待摸牌 / 结构向听可用")
         elif result.phase == "POST_DRAW":
@@ -1868,6 +1870,9 @@ class HintAlphaApp(tk.Tk):
         if not result.allowed:
             issues = ",".join(result.issues[:3]) or "snapshot_untrusted"
             return f"向听提示：BLOCKED（{issues}）"
+
+        if result.phase == "ACTION_PROMPT":
+            return "检测到操作按钮，请先确认是否可自摸或胡牌，暂不推荐弃牌。"
 
         if result.phase == "PRE_DRAW":
             if result.effective_tiles:
