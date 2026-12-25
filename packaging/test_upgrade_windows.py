@@ -19,9 +19,17 @@ def run_install(installer, root, expected=0):
 
 
 def broken_installer(directory, version):
-    # A hash-consistent payload whose Python cannot run must fail its doctor,
-    # without removing a working install or the desktop entry.
-    files = {'runtime/python.exe': b'not an executable', 'launch.py': b'pass\n'}
+    # Fill the stderr pipe before exiting so sequential pipe reads would hang.
+    compiler = Path('C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe')
+    doctor_source = directory / 'NoisyDoctor.cs'
+    doctor_source.write_text(
+        'using System; class Doctor { static int Main() { '
+        "Console.Error.Write(new string('e', 262144)); return 7; } }",
+        encoding='utf-8',
+    )
+    doctor = directory / 'NoisyDoctor.exe'
+    subprocess.run([str(compiler), '/nologo', '/out:' + str(doctor), str(doctor_source)], check=True)
+    files = {'runtime/python.exe': doctor.read_bytes(), 'launch.py': b'pass\n'}
     info = {'payload_sha256': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}
     archive = directory / 'broken.zip'
     with zipfile.ZipFile(archive, 'w') as packet:
@@ -31,7 +39,6 @@ def broken_installer(directory, version):
     source = directory / 'BrokenInstaller.cs'
     source.write_text((ROOT / 'packaging/TestInstaller.cs').read_text(encoding='utf-8').replace('__PROJECT_VERSION__', version), encoding='utf-8')
     executable = directory / 'BrokenInstaller.exe'
-    compiler = Path('C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe')
     subprocess.run([str(compiler), '/nologo', '/target:winexe', '/platform:x64',
                     '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
                     '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll',
@@ -98,6 +105,7 @@ def main():
         shortcut_hash = hashlib.sha256(canonical.read_bytes()).hexdigest()
         broken = broken_installer(scratch, version)
         run_install(broken, root, expected=1)
+        assert "新版本自检失败" in root.with_suffix(".error.txt").read_text(encoding="utf-8-sig")
         assert hashlib.sha256((current / 'launch.py').read_bytes()).hexdigest() == current_hash
         assert hashlib.sha256(canonical.read_bytes()).hexdigest() == shortcut_hash
         assert active_data.read_bytes() == b'live-evidence'

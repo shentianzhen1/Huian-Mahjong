@@ -9,6 +9,7 @@ using System.Runtime.InteropServices.ComTypes;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
@@ -139,8 +140,18 @@ class TestInstaller {
         doctor.RedirectStandardOutput = true; doctor.RedirectStandardError = true;
         doctor.EnvironmentVariables["PYTHONUTF8"] = "1";
         using (Process process = Process.Start(doctor)) {
-            string output = process.StandardOutput.ReadToEnd(); string error = process.StandardError.ReadToEnd();
-            process.WaitForExit();
+            Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(45000)) {
+                try { process.Kill(); }
+                catch (InvalidOperationException) { }
+                process.WaitForExit(5000);
+                throw new IOException("新版本自检超过 45 秒，旧版本保持不变。");
+            }
+            if (!Task.WaitAll(new Task[] { stdout, stderr }, 5000))
+                throw new IOException("读取自检结果超时，旧版本保持不变。");
+            string output = stdout.Result;
+            string error = stderr.Result;
             File.WriteAllText(Path.Combine(target, "installation-check.txt"), output + error);
             if (process.ExitCode != 0) throw new IOException("新版本自检失败，旧版本保持不变。\n" + output + error);
         }
