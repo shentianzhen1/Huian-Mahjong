@@ -897,13 +897,6 @@ class HintAlphaApp(tk.Tk):
                 raise ValueError("起始位置已超出录像的有效画面。")
             end = min(start + duration, total_duration) if duration else total_duration
             reference_packet = self._video_reference_packet()
-            manual_gold = {}
-            if self.replay_gold_tile.get() != "自动":
-                if reference_packet is None:
-                    raise ValueError("指定局号金牌需开启复盘试用识别并加载参考素材。")
-                manual_gold[int(self.replay_gold_hand.get())] = self.replay_gold_choices[
-                    self.replay_gold_tile.get()
-                ]
             interval = automatic_sample_interval(
                 meta, reference_trial=reference_packet is not None,
                 dense_sampling=self.video_test_dense_sampling.get(),
@@ -912,6 +905,13 @@ class HintAlphaApp(tk.Tk):
             stride = max(1, round(interval * fps))
             if round(start * fps) + 2 * stride >= round(end * fps):
                 raise ValueError("所选片段不足 3 个采样帧，请延长复盘时长或启用密集采样。")
+            manual_gold = {}
+            if self.replay_gold_tile.get() != "自动":
+                if reference_packet is None:
+                    raise ValueError("指定局号金牌需开启复盘试用识别并加载参考素材。")
+                manual_gold[int(self.replay_gold_hand.get())] = self.replay_gold_choices[
+                    self.replay_gold_tile.get()
+                ]
             self.video_test_interval.set(f"{interval:.3f}")
             self.video_test_auto_status.set(
                 f"本次复盘：{start:g}–{end:g} 秒 · 采样约 {interval:.3f}s · "
@@ -1920,6 +1920,8 @@ class HintAlphaApp(tk.Tk):
         prefix = "实验 " if experimental and not promoted else ""
         if getattr(advisory, 'hand_source_trial', False) or getattr(advisory, 'gold_source_trial', False):
             prefix = "试用（牌面来源未验证） "
+        if "basic_hand_number_unreadable" in (getattr(advisory.hint, "issues", ()) or ()):
+            prefix += "局号未读出 · 仅基础建议 "
         return prefix + HintAlphaApp._format_shanten_hint(advisory.hint)
 
     def _consume_runtime_result(self):
@@ -2076,16 +2078,19 @@ class HintAlphaApp(tk.Tk):
             )
             self.last_runtime_event_key = event_key
 
-    def _public_state_failed(self):
+    def _public_state_failed(self, observation=None):
         """Optional live-entry hook for an unresolved public observation."""
 
-    def _clear_public_observation(self):
+    def _clear_public_observation(self, observation=None):
         self.public_view = None
         self.ui_hand_number = None
         self.ui_remaining_tiles = None
         self.ui_score_pair = None
         self.ui_hand_number_ok = False
-        self._public_state_failed()
+        if observation is None:
+            self._public_state_failed()
+        else:
+            self._public_state_failed(observation)
         self._refresh_header()
         self._refresh_health()
 
@@ -2158,7 +2163,10 @@ class HintAlphaApp(tk.Tk):
         ):
             rejection_reason = "局号尚未确认"
         if rejection_reason:
-            self._clear_public_observation()
+            if rejection_reason == "局号尚未确认" and observation.hand_number is None:
+                self._clear_public_observation(observation)
+            else:
+                self._clear_public_observation()
             self.vision_status.set(f"PublicState：{rejection_reason}，等待当前画面")
         else:
             visible = self._apply_public_observation(observation)
