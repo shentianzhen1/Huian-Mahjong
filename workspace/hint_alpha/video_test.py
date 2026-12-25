@@ -126,6 +126,7 @@ def iter_video_samples(
     sample_interval_seconds=None,
     stop_event=None,
     retry_samples=None,
+    close_samples=None,
 ):
     """Yield source-frame samples from the original video without resizing."""
     import cv2
@@ -183,12 +184,15 @@ def iter_video_samples(
                 raise VideoDecodeError(index, f"Video decoding stopped at frame {index} before selected end {end_frame}")
             offset = index - start_frame
             regular = offset % stride == 0
-            # Trial windows end every two strides. Keep two extra source
+            # Trial windows end every two strides. Keep extra source
             # frames before each endpoint without changing the public OCR clock.
             gap = max(1, round(stride / 4))
             nearby = (retry_samples is not None and stride >= 4
                       and (2 * stride - offset % (2 * stride)) in (gap, 2 * gap))
-            if regular or nearby:
+            # A fast transition may settle only in the last two source frames.
+            close = (close_samples is not None and gap > 2
+                     and (2 * stride - offset % (2 * stride)) in (1, 2))
+            if regular or nearby or close:
                 ok, frame = cap.retrieve()
                 if not ok:
                     raise VideoDecodeError(index, f"Video frame {index} could not be retrieved")
@@ -201,7 +205,7 @@ def iter_video_samples(
                 if regular:
                     yield sample
                 else:
-                    retry_samples.append(sample)
+                    (close_samples if close else retry_samples).append(sample)
             index += 1
     finally:
         cap.release()
@@ -596,7 +600,7 @@ def _window_diagnostics(runtime):
     }
 
 
-def _retry_layout(burst, nearby, session, detector, cache):
+def _retry_layout(burst, nearby, session, detector, cache, close=()):
     """Choose one three-frame window before any stateful advice evaluation."""
     if len(nearby) != 2 or burst[-1][1] - burst[0][1] > 0.8:
         return burst
@@ -626,6 +630,11 @@ def _retry_layout(burst, nearby, session, detector, cache):
         return burst
     if all(signature(sample) == latest for sample in nearby):
         return retry
+    endpoint = burst[-1][0]
+    if len(close) == 2 and [item[0] for item in close] == [endpoint - 2, endpoint - 1]:
+        if (nearby[-1][1] < close[0][1] < close[1][1] < burst[-1][1]
+                and all(signature(sample) == latest for sample in close)):
+            return (*close, burst[-1])
     return burst
 
 
@@ -765,6 +774,7 @@ def run_video_test(
     timeline_accumulator = VideoTimelineAccumulator(source)
 
     decode_error = None
+    close_samples = deque(maxlen=2)
     nearby = deque(maxlen=2) if reference_packet is not None and retry_layout else None
     samples = iter_video_samples(
         path,
@@ -772,7 +782,7 @@ def run_video_test(
         duration_seconds=duration_seconds,
         sample_interval_seconds=sample_interval_seconds,
         stop_event=stop_event,
-        **({"retry_samples": nearby} if nearby is not None else {}),
+        **({"retry_samples": nearby, "close_samples": close_samples} if nearby is not None else {}),
     )
     while True:
         try:
@@ -927,7 +937,7 @@ def run_video_test(
                 and (not pending or replay_advice_kwargs["pipeline"].continuity.unreadable)):
             detector = runtime_resources.get("geometry_detector")
             if detector is not None:
-                burst = _retry_layout(burst, nearby, session, detector, geometry_cache)
+                burst = _retry_layout(burst, nearby, session, detector, geometry_cache, close_samples)
         runtime = evaluate_burst(
             burst,
             session=session,
