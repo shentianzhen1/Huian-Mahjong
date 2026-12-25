@@ -169,7 +169,8 @@ def _smooth_confirmation(classifier, crop, prediction):
 
 def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
                               template_scope="all_regions", tolerate_shift=False,
-                              wide_rerank=False, smooth_confirmation=False):
+                              wide_rerank=False, smooth_confirmation=False,
+                              excluded_template_groups=()):
     """Leave one independent source group out and report exact tile accuracy.
 
     Labels should set source_session to the recording/session ID whenever several
@@ -201,12 +202,20 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
             "for leakage-safe holdout evaluation"
         )
 
+    excluded = set(excluded_template_groups)
+    unknown = excluded.difference(groups)
+    if unknown:
+        raise ValueError(f"Unknown template groups: {sorted(unknown)}")
+    if len(groups) - len(excluded) < 2:
+        raise ValueError("Need at least two remaining template groups")
+
     rows = []
     unscorable = []
     all_labels = tuple(labels)
     for group_key, test_labels in sorted(groups.items()):
         train_labels = tuple(
-            label for label in all_labels if _group_key(label) != group_key
+            label for label in all_labels
+            if _group_key(label) != group_key and _group_key(label) not in excluded
         )
         if template_scope == "all_regions":
             region_batches = ((None, tuple(test_labels), train_labels),)
@@ -319,6 +328,10 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
         "predictions": rows,
         "safe_for_executor": False,
     })
+    if excluded:
+        # Keep every query, even those from excluded template sources.
+        report["excluded_template_groups"] = sorted(excluded)
+        report["excluded_template_labels"] = sum(len(groups[g]) for g in excluded)
     if tolerate_shift or wide_rerank:
         report.update(tolerate_shift=True, wide_rerank=wide_rerank)
     if smooth_confirmation:
@@ -348,6 +361,10 @@ def main():
         "--smooth-confirmation", action="store_true",
         help="Offline non-bamboo hand experiment. Requires same_region and wide rerank.",
     )
+    parser.add_argument(
+        "--exclude-template-group", action="append", default=[],
+        help="Exclude one training source only. Repeatable. Queries stay in the report.",
+    )
     parser.add_argument("--output")
     args = parser.parse_args()
     report = evaluate_template_dataset(
@@ -357,6 +374,7 @@ def main():
         tolerate_shift=args.tolerate_shift,
         wide_rerank=args.wide_rerank,
         smooth_confirmation=args.smooth_confirmation,
+        excluded_template_groups=args.exclude_template_group,
     )
     payload = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
