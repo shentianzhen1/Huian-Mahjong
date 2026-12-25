@@ -414,6 +414,52 @@ def hand_boundary_pause_intervals(public_rows):
     return intervals
 
 
+def summarize_hand_rejections(rows):
+    """Count unresolved proposals, never inferred tile identities or unique frames."""
+    combinations = Counter()
+    candidates = Counter()
+    affected = Counter()
+    reasons = Counter()
+    unknown_counts = Counter()
+    missing = 0
+    for row in rows:
+        components = (row.get("identity_observations") or {}).get("components") or ()
+        hand = [c for c in components if c.get("region_candidate") in ("hand", "draw_visual")]
+        if not hand:
+            missing += 1
+            continue
+        this_window = Counter()
+        for item in hand:
+            if item.get("tile_id") not in (None, "", "UNKNOWN"):
+                continue
+            reason = item.get("identity_reason") or "unknown"
+            tile = item.get("candidate_tile_id") or "UNKNOWN"
+            this_window[(item["region_candidate"], reason, tile)] += 1
+        unknown_counts[sum(this_window.values())] += 1
+        if this_window:
+            group = tuple(sorted({key[1] for key in this_window}))
+            combinations[group] += 1
+            reasons.update(group)
+            candidates.update(this_window)
+            affected.update(this_window.keys())
+    return {
+        "windows_without_hand_boxes": missing,
+        "unknown_slots_per_window": {
+            str(n): count for n, count in sorted(unknown_counts.items())
+        },
+        "reason_windows": dict(reasons.most_common()),
+        "reason_combinations": [
+            {"reasons": list(group), "windows": count}
+            for group, count in combinations.most_common()
+        ],
+        "unconfirmed_candidates": [
+            {"region": region, "reason": reason, "candidate": tile,
+             "windows": count, "slots": candidates[(region, reason, tile)]}
+            for (region, reason, tile), count in affected.most_common()
+        ],
+    }
+
+
 def summarize_video_test(runtime_rows, public_rows, source):
     runtime_rows = list(runtime_rows)
     public_rows = list(public_rows)
@@ -480,6 +526,7 @@ def summarize_video_test(runtime_rows, public_rows, source):
             "discard_windows": discard_windows,
             "gold_tile_votes": dict(gold_counts.most_common()),
             **runtime_summary,
+            "hand_rejections": summarize_hand_rejections(runtime_rows),
         },
         "public_state": {
             "windows": len(public_rows),
