@@ -31,13 +31,28 @@ class OpenedGoldReferenceClassifier:
             return Classification(tile, score)
         # Resolve an old-template disagreement only when its competing class
         # has an actual opened-Gold reference and is rejected by that bank.
-        # Missing-class nearest matches and multiple passing classes abstain.
+        # Multiple passing wan references require the separate rank check below.
         represented = {name for name, _ in scores}
         passing = {name for name, value in scores if .82 <= value <= 1.}
         if (original.tile_id in represented and passing == {tile}
                 and all(value < .82 for name, value in scores if name == original.tile_id)):
             return Classification(tile, score)
+        # Shared lower character can make several wan references pass.
+        # Require the same winner on the numeral alone, with the badge excluded.
+        if (original.tile_id in represented - passing and len(passing) > 1
+                and (passing | {original.tile_id, tile}) <= WAN and .90 <= score <= 1.
+                and self._rank_agrees(image, tile)):
+            return Classification(tile, score)
         return original
+
+    def _rank_agrees(self, image, tile):
+        import cv2
+        from workspace.vision.tiles_v0_1.template_classifier import _feature
+        query = _feature(image, region='gold_region')[8:34, 4:34]
+        scores = [(k, float(cv2.matchTemplate(query, ref[8:34, 4:34],
+                   cv2.TM_CCOEFF_NORMED)[0, 0])) for k, ref in self.references if k in WAN]
+        return (max(v for k, v in scores if k == tile) >= .88
+                and all(v < .75 for k, v in scores if k != tile))
 
     def opened_gold_reference_supported(self, image, prediction):
         return prediction.confidence >= .82 and any(
@@ -46,36 +61,48 @@ class OpenedGoldReferenceClassifier:
 
     def trial_dot_ink(self, image, candidate):
         """Independent shape score for weak dot-suit candidates in trial mode."""
+        return self._ink_scores(image, candidate, DOTS, (60,), .88)
+
+    def trial_scaled_ink(self, image, candidate):
+        family = BAMBOO if candidate in BAMBOO else HONORS
+        return self._ink_scores(image, candidate, family, (68,), .95)
+
+    def _ink_scores(self, image, candidate, family, widths, minimum):
         import cv2
         import numpy as np
-        if candidate not in DOTS or not DOTS.issubset({k for k, _ in self.ink_bank}):
+        if candidate not in family or not family.issubset({k for k, _ in self.ink_bank}):
             return None
         if any(value >= .82 for _, value in self._scores(image)):
             return None
         query = ink_face(image)
         if query is None:
             return None
-        padded = cv2.copyMakeBorder(query, 25, 25, 3, 3, cv2.BORDER_CONSTANT)
+        padded = [cv2.copyMakeBorder(cv2.resize(query, (w, round(len(query)*w/60))),
+                  25, 25, 3, 3, cv2.BORDER_CONSTANT) for w in widths]
         scores = []
         for tile, ref in self.ink_bank:
-            if ref is None or len(ref) > len(padded):
+            if ref is None or len(ref) > len(padded[0]):
                 continue
             patch = ref[4:-4, 2:-2]
             mask = np.ones_like(patch)
             mask[:len(patch) // 3, 36:] = 0
-            values = cv2.matchTemplate(padded, patch, cv2.TM_CCORR_NORMED, mask=mask)
-            score = float(np.max(values))
+            # One vote per original template regardless of scale count.
+            score = max(float(np.max(cv2.matchTemplate(canvas, patch,
+                        cv2.TM_CCORR_NORMED, mask=mask))) for canvas in padded)
             if np.isfinite(score) and 0 <= score <= 1:
                 scores.append((tile, score))
-        if not DOTS.issubset({k for k, _ in scores}):
+        if not family.issubset({k for k, _ in scores}):
             return None
         same = sorted((v for k, v in scores if k == candidate), reverse=True)
         rival = max(v for k, v in scores if k != candidate)
-        if len(same) < 2 or same[0] < .88 or same[1] < .82 or same[0] - rival < .10:
+        if len(same) < 2 or same[0] < minimum or same[1] < .82 or same[0] - rival < .10:
             return None
         return dict(tile=candidate, score=same[0], second=same[1], rival=rival)
 
 
+WAN = frozenset(f'M{i}' for i in range(1, 10))
+BAMBOO = frozenset(f'S{i}' for i in range(1, 10))
+HONORS = frozenset(('E', 'SOUTH', 'W', 'N', 'R', 'G', 'B'))
 DOTS = frozenset(f'P{i}' for i in range(1, 10))
 
 
