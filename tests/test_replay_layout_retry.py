@@ -16,16 +16,19 @@ class LayoutRetryTests(unittest.TestCase):
                              COLOR_BGR2RGB=3, cvtColor=lambda frame, mode: frame)
         pil = SimpleNamespace(Image=SimpleNamespace(fromarray=lambda value: value))
         nearby = deque(maxlen=2)
+        close = deque(maxlen=2)
         with patch.dict(sys.modules, {"cv2": cv, "PIL": pil}), patch(
             "workspace.hint_alpha.video_test.probe_video",
             return_value={"fps": 60., "frame_count": 120, "duration_seconds": 2.},
         ):
             samples = iter_video_samples("fixture", start_seconds=.5, duration_seconds=.9,
-                                         sample_interval_seconds=.2, retry_samples=nearby)
-            rows = [(idx, [f[0] for f in nearby]) for idx, _, _ in samples]
-        self.assertEqual([idx for idx, _ in rows], [30, 42, 54, 66, 78])
+                                         sample_interval_seconds=.2, retry_samples=nearby, close_samples=close)
+            rows = [(idx, [f[0] for f in nearby], [f[0] for f in close]) for idx, _, _ in samples]
+        self.assertEqual([idx for idx, _, _ in rows], [30, 42, 54, 66, 78])
         self.assertEqual(rows[2][1], [48, 51])
         self.assertEqual(rows[4][1], [72, 75])
+        self.assertEqual(rows[2][2], [52, 53])
+        self.assertEqual(rows[4][2], [76, 77])
         self.assertFalse(capture.seek_calls)
         self.assertTrue(capture.released)
 
@@ -59,3 +62,14 @@ class LayoutRetryTests(unittest.TestCase):
                     self.sample(60, "hand draw_visual")]:
             burst = (*self.burst[:2], bad)
             self.assertIs(_retry_layout(burst, self.near, "x", self.detector, {}), burst)
+
+    def test_last_three_source_frames_only_when_regular_retry_fails(self):
+        close = [self.sample(i, "hand draw_visual") for i in (22, 23)]
+        mixed = [self.sample(18), self.near[1]]
+        def choose(near, samples):
+            return _retry_layout(self.burst, near, "x", self.detector, {}, samples)
+        self.assertEqual([s[0] for s in choose(mixed, close)], [22, 23, 24])
+        self.assertEqual([s[0] for s in choose(self.near, close)], [18, 21, 24])
+        for bad in (self.sample(22), self.sample(22, None), self.sample(21, "hand draw_visual"),
+                    (22, float("nan"), "hand draw_visual"), (22, .4, "hand draw_visual")):
+            self.assertIs(choose(mixed, [bad, close[1]]), self.burst)
