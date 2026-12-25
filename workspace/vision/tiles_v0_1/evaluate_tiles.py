@@ -11,7 +11,7 @@ from PIL import Image
 from .labels import approved_labels
 from .taxonomy import category_for
 from .template_classifier import (Classification, TemplateTileClassifier,
-                                  _canonical_region, _feature)
+                                  _canonical_region, _feature, _normalize_tile_face)
 
 
 def _group_key(label):
@@ -148,6 +148,50 @@ class _OfflineClassifier(TemplateTileClassifier):
         return Classification(best_tile, max(0.0, best_score))
 
 
+def _gray(crop):
+    face = _normalize_tile_face(crop).convert("RGB").resize((48, 72))
+    return cv2.cvtColor(np.asarray(face), cv2.COLOR_RGB2GRAY)
+
+
+class GrayHandProbe:
+    """Compare a fixed candidate to a full competing bank on held-out crops.
+
+    The caller must group clips from the same match under one source ID.
+    Draw templates can compete as in concealed_identity, but queries are hand only.
+    """
+
+    def __init__(self, examples, *, query_group):
+        if not query_group:
+            raise ValueError("A known query group is required")
+        self._bank = defaultdict(list)
+        for group, tile, crop in examples:
+            if not group or group == query_group:
+                raise ValueError("Missing or overlapping training source")
+            self._bank[tile].append(_gray(crop))
+        if len(self._bank) < 2:
+            raise ValueError("Competing classes are required")
+
+    def compare(self, crop, original):
+        """Report evidence only. Original score, winner and rejection stay intact."""
+        check = _OfflineClassifier._match_feature(
+            _gray(crop), self._bank, tolerate_shift=True, wide_rerank=False,
+        )
+        return {
+            "original_tile": original.tile_id,
+            "original_score": original.confidence,
+            "gray_tile": check.tile_id,
+            "gray_score": check.confidence,
+            "additional_agreement": (
+                original.tile_id in {"S1", "M8"}
+                and 0 <= original.confidence < 0.82
+                and original.tile_id == check.tile_id
+                and 0.82 <= check.confidence <= 1
+            ),
+            "development_only": True,
+            "safe_for_runtime": False,
+        }
+
+
 def _smooth_confirmation(classifier, crop, prediction):
     """Offline hand-only diagnostic. Repeated bamboo strokes can alias under blur."""
     if prediction.tile_id in {f"S{i}" for i in range(1, 10)}:
@@ -170,7 +214,7 @@ def _smooth_confirmation(classifier, crop, prediction):
 def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
                               template_scope="all_regions", tolerate_shift=False,
                               wide_rerank=False, smooth_confirmation=False,
-                              excluded_template_groups=()):
+                              excluded_template_groups=(), gray_confirmation=False):
     """Leave one independent source group out and report exact tile accuracy.
 
     Labels should set source_session to the recording/session ID whenever several
@@ -186,6 +230,8 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
     if not 0 <= confidence_threshold <= 1:
         raise ValueError("confidence_threshold must be between 0 and 1")
 
+    if gray_confirmation and (template_scope != "same_region" or confidence_threshold != 0.82):
+        raise ValueError("Gray confirmation requires same_region and threshold 0.82")
     if smooth_confirmation and (not wide_rerank or template_scope != "same_region"):
         raise ValueError("Smoothing requires same_region and wide_rerank")
     root = Path(dataset_root)
@@ -266,6 +312,17 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
             classifier = _OfflineClassifier.from_labels(
                 root, region_train_labels
             )
+            gray_probe = None
+            if gray_confirmation and region == "hand_region" and any(
+                    not r.get("source_session") for r in region_test_labels):
+                raise ValueError("Missing hand query session")
+            if gray_confirmation and region == "hand_region":
+                if len(train_classes) >= 2:
+                    gray_probe = GrayHandProbe(
+                        ((r.get("source_session"), r["tile_id"], _crop_label(root, r))
+                         for r in region_train_labels),
+                        query_group=group_key,
+                    )
             for label in eligible:
                 crop = _crop_label(root, label)
                 prediction = classifier.classify(
@@ -292,6 +349,11 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
                         if (check.tile_id == prediction.tile_id
                                 and check.confidence >= confidence_threshold):
                             confidence = check.confidence
+                if gray_probe is not None and confidence < confidence_threshold:
+                    paired = gray_probe.compare(crop, prediction)
+                    evidence["gray_probe"] = paired
+                    if paired["additional_agreement"]:
+                        confidence = paired["gray_score"]
                 true_tile = label["tile_id"]
                 predicted_tile = prediction.tile_id
                 rows.append({
@@ -328,6 +390,8 @@ def evaluate_template_dataset(dataset_root, *, confidence_threshold=0.80,
         "predictions": rows,
         "safe_for_executor": False,
     })
+    if gray_confirmation:
+        report["gray_confirmation"] = True
     if excluded:
         # Keep every query, even those from excluded template sources.
         report["excluded_template_groups"] = sorted(excluded)
@@ -365,6 +429,10 @@ def main():
         "--exclude-template-group", action="append", default=[],
         help="Exclude one training source only. Repeatable. Queries stay in the report.",
     )
+    parser.add_argument(
+        "--gray-confirmation", action="store_true",
+        help="Offline S1/M8 agreement probe. Requires same_region and 0.82.",
+    )
     parser.add_argument("--output")
     args = parser.parse_args()
     report = evaluate_template_dataset(
@@ -375,6 +443,7 @@ def main():
         wide_rerank=args.wide_rerank,
         smooth_confirmation=args.smooth_confirmation,
         excluded_template_groups=args.exclude_template_group,
+        gray_confirmation=args.gray_confirmation,
     )
     payload = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
