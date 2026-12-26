@@ -133,10 +133,14 @@ class OpenedGoldReferenceClassifier:
         family = BAMBOO if candidate in BAMBOO else HONORS
         return self._ink_scores(image, candidate, family, (68,), .95)
 
-    def _ink_scores(self, image, candidate, family, widths, minimum):
+    def trial_honor_recheck(self, image):
+        """Rank all ink templates before accepting an honor over a weak dot."""
+        return self._ink_scores(image, None, HONORS | DOTS, (68,), .98, rank_honor=True)
+
+    def _ink_scores(self, image, candidate, family, widths, minimum, *, rank_honor=False):
         import cv2
         import numpy as np
-        if candidate not in family or not family.issubset({k for k, _ in self.ink_bank}):
+        if (not rank_honor and candidate not in family) or not family.issubset({k for k, _ in self.ink_bank}):
             return None
         if any(value >= .82 for _, value in self._scores(image)):
             return None
@@ -159,10 +163,19 @@ class OpenedGoldReferenceClassifier:
                 scores.append((tile, score))
         if not family.issubset({k for k, _ in scores}):
             return None
+        if rank_honor:
+            candidate = max(scores, key=lambda pair: pair[1])[0]
+            if candidate not in HONORS:
+                return None
         same = sorted((v for k, v in scores if k == candidate), reverse=True)
         rival = max(v for k, v in scores if k != candidate)
         if len(same) < 2 or same[0] < minimum or same[1] < .82 or same[0] - rival < .10:
             return None
+        if rank_honor:
+            if same[1] < .93 or same[0] - rival < .15:
+                return None
+            return dict(tile=candidate, score=same[0], second=same[1], rival=rival,
+                        honor_recheck=True)
         return dict(tile=candidate, score=same[0], second=same[1], rival=rival)
 
 
