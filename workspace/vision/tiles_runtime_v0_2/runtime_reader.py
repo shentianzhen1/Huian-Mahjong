@@ -282,6 +282,11 @@ def _classify_runtime_component(
             scaled = classifier.trial_scaled_ink(crop, prediction.tile_id)
             if scaled and scaled["score"] >= confidence_threshold:
                 item["trial_scaled_ink"] = scaled
+        if ("trial_dot_ink" not in item and "trial_scaled_ink" not in item
+                and hasattr(classifier, "trial_aligned_shape")):
+            shape = classifier.trial_aligned_shape(crop, prediction.tile_id)
+            if shape and shape["score"] >= confidence_threshold:
+                item["trial_aligned_shape"] = shape
     if (component.region_candidate in {"hand", "draw_visual"} and gold_skin
             and reason in {"below_confidence_threshold", "class_missing_real_gold_skin_example"}
             and hasattr(classifier, "trial_concealed_ink")):
@@ -373,6 +378,8 @@ def _gold_identity_observations(
             gold_skin_covered=gold_skin_covered,
         )
         observations.append({
+            **({"trial_aligned_shape": classified["trial_aligned_shape"]}
+               if "trial_aligned_shape" in classified else {}),
             **({"trial_scaled_ink": classified["trial_scaled_ink"]} if "trial_scaled_ink" in classified else {}),
             **({"trial_dot_ink": classified["trial_dot_ink"]} if "trial_dot_ink" in classified else {}),
             "frame": frame,
