@@ -411,6 +411,28 @@ def _red_action_pair(image):
     return False
 
 
+def _indicator_frames(frames):
+    """Project only a stable upper indicator. Never requalify a hand or meld."""
+    from dataclasses import replace
+    projected = []
+    anchor = None
+    for frame in frames:
+        gold = [c for c in frame.components if c.region_candidate == "gold"]
+        if len(gold) != 1 or not gold[0].gold_skin:
+            return []
+        box = gold[0].normalized_bbox
+        x, y, w, h = box
+        if not (0 <= x and x + w <= .201 and .03 <= y <= .40
+                and .02 <= w <= .07 and .065 <= h <= .18):
+            return []
+        anchor = anchor or box
+        if any(abs(v - ref) > .10 * size for v, ref, size in
+               zip(box, anchor, (anchor[2], anchor[3]) * 2)):
+            return []
+        projected.append(replace(frame, components=(gold[0],), geometry_untrusted=False))
+    return projected
+
+
 def read_stable_frames(
     images: Iterable[Image.Image],
     dataset_root: str | Path = "dataset/tiles_runtime_v0_2",
@@ -492,10 +514,21 @@ def read_stable_frames(
     if resources.get('experimental_local_meld_geometry') is True:
         base['experimental_local_meld_geometry'] = True
     if fused.geometry_untrusted:
+        isolated = []
+        if (base.get("experimental_local_meld_geometry") and len(set(frame_ids)) == len(frame_ids)
+                and set(fused.issues) <= {"no_trusted_frames", "layout_not_stable_across_frames"}):
+            projected = _indicator_frames(geometry_frames)
+            if projected:
+                isolated = _gold_identity_observations(
+                    images, projected, classifier=classifier,
+                    covered_by_region=covered_by_region, cross_session=cross_session,
+                    confidence_threshold=confidence_threshold, gold_skin_covered=gold_skin_covered,
+                    gold_cache=gold_cache)
         return {
             **base,
             "components": [],
-            "gold_identity_observations": [],
+            "gold_identity_observations": isolated,
+            "isolated_upper_indicator": bool(isolated),
             "concealed_tile_count": None,
             "all_concealed_tile_ids_trusted": False,
             "reason": "geometry_not_stable",
