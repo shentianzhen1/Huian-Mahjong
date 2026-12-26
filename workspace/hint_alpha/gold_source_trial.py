@@ -47,7 +47,6 @@ def _with_ink(item):
     if (not isinstance(ink, dict) or isinstance(raw, bool) or not isinstance(raw, Real)
             or not 0 <= raw < .82 or item.get('tile_id') != 'UNKNOWN'
             or item.get('identity_reason') != 'below_confidence_threshold'
-            or ink.get('tile') != item.get('candidate_tile_id')
             or ink.get('tile') not in allowed):
         return item
     best, second, rival = (ink.get(k) for k in ('score', 'second', 'rival'))
@@ -56,6 +55,13 @@ def _with_ink(item):
         return item
     if not ((.95 if scaled else .88) <= best and .82 <= second <= best and best - rival >= .10):
         return item
+    if ink.get('tile') != item.get('candidate_tile_id'):
+        if not (scaled and ink.get('honor_recheck') is True
+                and item.get('candidate_tile_id') in {f'P{i}' for i in range(1, 10)}
+                and ink['tile'] in {'E', 'SOUTH', 'W', 'N', 'R', 'G', 'B'}
+                and raw < .35 and best >= .98 and second >= .93 and best - rival >= .15):
+            return item
+        item = dict(item, original_candidate=item['candidate_tile_id'], candidate_tile_id=ink['tile'])
     return dict(item, tile_confidence=best, identity_reason='trial_scaled_ink' if scaled else 'trial_dot_ink',
                 original_template_score=item.get('tile_confidence'))
 
