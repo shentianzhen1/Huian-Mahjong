@@ -190,7 +190,7 @@ def iter_video_samples(
             nearby = (retry_samples is not None and stride >= 4
                       and (2 * stride - offset % (2 * stride)) in (gap, 2 * gap))
             # A fast transition may settle only in the last two source frames.
-            close = (close_samples is not None and gap > 2
+            close = (close_samples is not None and gap >= 2
                      and (2 * stride - offset % (2 * stride)) in (1, 2))
             if regular or nearby or close:
                 ok, frame = cap.retrieve()
@@ -205,7 +205,12 @@ def iter_video_samples(
                 if regular:
                     yield sample
                 else:
-                    (close_samples if close else retry_samples).append(sample)
+                    # At gap two the penultimate pair shares endpoint - 2.
+                    # Decode once, keeping both retry windows intact.
+                    if nearby:
+                        retry_samples.append(sample)
+                    if close:
+                        close_samples.append(sample)
             index += 1
     finally:
         cap.release()
@@ -632,7 +637,8 @@ def _retry_layout(burst, nearby, session, detector, cache, close=()):
         return retry
     endpoint = burst[-1][0]
     if len(close) == 2 and [item[0] for item in close] == [endpoint - 2, endpoint - 1]:
-        if (nearby[-1][1] < close[0][1] < close[1][1] < burst[-1][1]
+        if ((nearby[-1] is close[0] or nearby[-1][1] < close[0][1])
+                and close[0][1] < close[1][1] < burst[-1][1]
                 and all(signature(sample) == latest for sample in close)):
             return (*close, burst[-1])
     return burst
