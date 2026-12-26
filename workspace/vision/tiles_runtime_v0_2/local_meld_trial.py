@@ -123,6 +123,26 @@ def _short_row(frame):
     ) + ('trial_short_row_complete_groups',))
 
 
+def _two_group_left(original, proposals):
+    """Retry one missing left face only for a ten-tile row with two triplets."""
+    from .local_dark_meld_probe import complete_gap_groups, propose_local_meld_components
+    hands = [c['pixel_bbox'][0] for c in original if c['region_candidate'] == 'hand']
+    seeds = [c for c in original if c['region_candidate'] == 'meld']
+    if (len(hands) != 10 or len(seeds) != 5
+            or sum(c['region_candidate'] == 'draw_visual' for c in original) > 1
+            or any(c['region_candidate'] not in ('hand', 'meld', 'gold', 'draw_visual')
+                   for c in original)):
+        return original
+    left = min(c['pixel_bbox'][0] for c in seeds)
+    if any(c['pixel_bbox'][0] + c['pixel_bbox'][2] > min(hands) for c in seeds):
+        return original
+    result = propose_local_meld_components(original, proposals, include_left=True)
+    if len(result) != len(original) + 1 or result[-1]['pixel_bbox'][0] >= left:
+        return original
+    groups = complete_gap_groups([*seeds, result[-1]])
+    return result if groups and len(groups) == 2 else original
+
+
 def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True):
     import cv2
     import numpy as np
@@ -149,6 +169,8 @@ def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True)
                  for box in _bright_boxes(proposal_pixels, edge_seams=edge_seams)]
     original = [c.to_dict() for c in baseline.components]
     recovered = propose_local_meld_components(original, proposals, include_left=short)
+    if recovered is original and not short:
+        recovered = _two_group_left(original, proposals)
     if recovered is original:
         return _short_row(baseline) if short else baseline
     additions = tuple(GeometryComponent(tuple(c['pixel_bbox']), tuple(c['normalized_bbox']),

@@ -1,7 +1,7 @@
 from dataclasses import dataclass, replace
 import unittest
 
-from workspace.vision.tiles_runtime_v0_2.local_meld_trial import _short_row
+from workspace.vision.tiles_runtime_v0_2.local_meld_trial import _short_row, _two_group_left
 from workspace.vision.tiles_runtime_v0_2.local_dark_meld_probe import propose_local_meld_components
 
 
@@ -56,3 +56,18 @@ class ShortTrialTests(unittest.TestCase):
         self.assertIs(propose_local_meld_components(
             seeds, [dict(left, frame=7)], include_left=True), seeds)
         self.assertEqual(len(propose_local_meld_components(seeds, [left], include_left=True)), 3)
+
+    def test_two_groups_require_one_current_left_face(self):
+        left, *row = [f.to_dict() for f in layout(10, 2).components]
+        draw = dict(region_candidate='draw_visual', pixel_bbox=(2600, 800, 100, 150))
+        for valid in (row, row + [draw]):
+            result = _two_group_left(valid, [left])
+            self.assertEqual(result[:-1], valid)
+            self.assertEqual(result[-1]['pixel_bbox'], left['pixel_bbox'])
+        for invalid in (row[:-1], row[1:], row + [draw, draw],
+                        row + [dict(draw, region_candidate='unknown')],
+                        [*row[:-1], dict(row[-1], pixel_bbox=(400, 800, 100, 150))]):
+            self.assertIs(_two_group_left(invalid, [left]), invalid)
+        for proposals in ([], [dict(left, frame=2)], [dict(left, session='other')],
+                          [left, dict(left, pixel_bbox=(650, 800, 98, 120))]):
+            self.assertIs(_two_group_left(row, proposals), row)
