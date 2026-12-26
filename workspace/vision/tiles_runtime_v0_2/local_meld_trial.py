@@ -47,6 +47,52 @@ def _split_row(frame):
 
 
 
+def _backed_stack(frame, image):
+    """Count one 3+1 footprint only. Never assign identities to hidden faces."""
+    if frame.geometry_untrusted:
+        return frame
+    hands = [c for c in frame.components if c.region_candidate == 'hand']
+    unknown = [c for c in frame.components if c.region_candidate == 'unknown']
+    if (len(hands) != 13 or len(unknown) != 1 or unknown[0].gold_skin
+            or any(c.region_candidate == 'meld' for c in frame.components)):
+        return frame
+    x, y, w, h = unknown[0].pixel_bbox
+    first = min(c.pixel_bbox[0] for c in hands)
+    if not (w > 0 and h > 0 and .85*w < first-x-w < 2*w
+            and .9*w <= median(c.pixel_bbox[2] for c in hands) <= 1.1*w
+            and 1.1*h <= median(c.pixel_bbox[3] for c in hands) <= 1.4*h
+            and .12*h <= median(c.pixel_bbox[1] for c in hands)-y <= .40*h):
+        return frame
+    import cv2
+    import numpy as np
+    from .dynamic_geometry import _normalized
+    left, bottom = max(0, x-w), min(image.height, y+round(1.5*h))
+    rgb = np.asarray(image.crop((left, y, min(first, x+2*w), bottom)).convert("RGB"))
+    green = cv2.inRange(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV), (30, 140, 60), (65, 255, 200))
+    # Side backs flank a non-green raised face. The third back is visible
+    # only as a thin strip below it. Reject disconnected or solid rectangles.
+    for u, v, width, height, area in cv2.connectedComponentsWithStats(green)[2][1:]:
+        u, v, width, height = map(int, (u, v, width, height))
+        if not (2.55*w <= width <= 3.1*w and .9*h <= height <= 1.1*h
+                and .15*h <= v <= .35*h and .54 <= area/(width*height) <= .76
+                and abs(left+u+width/2-x-w/2) <= .18*w):
+            continue
+        group = green[v:v+height, u:u+width]
+        third = width // 3
+        if (min(group[:, :third].mean(), group[:, -third:].mean()) < 190
+                or group[:height//2, third:-third].mean() > 40
+                or group[-height//8:, third:-third].mean() < 110):
+            continue
+        top = replace(unknown[0], region_candidate='meld')
+        parts = [top if c is unknown[0] else c for c in frame.components]
+        for index in range(3):
+            box = (left+u+index*third, y+v, third, height)
+            parts.append(replace(top, pixel_bbox=box, normalized_bbox=_normalized(box, *image.size)))
+        return replace(frame, components=tuple(sorted(parts, key=lambda c: c.pixel_bbox[0])),
+                       issues=(*frame.issues, 'trial_backed_stack'))
+    return frame
+
+
 def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True):
     import cv2
     import numpy as np
@@ -54,6 +100,9 @@ def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True)
     from .local_dark_meld_probe import propose_local_meld_components
     baseline = detect_dynamic_geometry(image, frame=frame, session=session, edge_seams=edge_seams)
     baseline = _split_row(baseline)
+    stacked = _backed_stack(baseline, image)
+    if stacked is not baseline:
+        return stacked
     if baseline.geometry_untrusted or not any(c.region_candidate == 'meld' for c in baseline.components):
         return baseline
     # _bright_boxes reads HSV value only. Adding20 with saturation changes its

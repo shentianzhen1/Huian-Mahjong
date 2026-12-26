@@ -65,8 +65,48 @@ class OpenedGoldReferenceClassifier:
 
     def trial_concealed_ink(self, image, candidate):
         """Playable faces use the ordinary tile scale, not the smaller indicator."""
-        family = BAMBOO if candidate in BAMBOO else HONORS
+        family = DOTS if candidate in DOTS else BAMBOO if candidate in BAMBOO else HONORS
         return self._ink_scores(image, candidate, family, (60,), .95)
+
+    def trial_aligned_shape(self, image, candidate):
+        """Check both ink overlap and centered contrast at the same alignment."""
+        import cv2
+        import numpy as np
+        family = DOTS if candidate in DOTS else WAN
+        if candidate not in family or any(v >= .82 for _, v in self._scores(image)):
+            return None
+        face = ink_face(image)
+        if face is None:
+            return None
+        scaled = cv2.resize(face, (68, round(len(face) * 68 / 60)))
+        canvas = cv2.copyMakeBorder(scaled, 25, 25, 3, 3, cv2.BORDER_CONSTANT)
+        scores = []
+        for tile, ref in self.ink_bank:
+            if ref is None or len(ref) > len(canvas):
+                continue
+            patch = ref[4:-4, 2:-2]
+            mask = np.ones_like(patch)
+            mask[:len(patch) // 3, 36:] = 0
+            matches = cv2.matchTemplate(canvas, patch, cv2.TM_CCORR_NORMED, mask=mask)
+            _, value, _, (x, y) = cv2.minMaxLoc(matches)
+            if np.isfinite(value) and 0 <= value <= 1:
+                scores.append((value, tile, x, y, patch, mask))
+        if not family.issubset({entry[1] for entry in scores}):
+            return None
+        scores.sort(key=lambda entry: entry[0], reverse=True)
+        best, winner, x, y, patch, mask = scores[0]
+        rival = next(v for v, k, *_ in scores if k != winner)
+        if winner not in family or best < .97 or best - rival < .09:
+            return None
+        crop = canvas[y:y + len(patch), x:x + patch.shape[1]]
+        a, b = crop[mask > 0], patch[mask > 0]
+        if min(a.std(), b.std()) < .12:
+            return None
+        contrast = float(np.corrcoef(a, b)[0, 1])
+        if not .94 <= contrast <= 1:
+            return None
+        other = next((v for v, k, *_ in scores[1:] if k == winner), 0.)
+        return dict(tile=winner, score=best, contrast=contrast, rival=rival, second=other)
 
     def trial_scaled_ink(self, image, candidate):
         family = BAMBOO if candidate in BAMBOO else HONORS
