@@ -73,3 +73,25 @@ class LayoutRetryTests(unittest.TestCase):
         for bad in (self.sample(22), self.sample(22, None), self.sample(21, "hand draw_visual"),
                     (22, float("nan"), "hand draw_visual"), (22, .4, "hand draw_visual")):
             self.assertIs(choose(mixed, [bad, close[1]]), self.burst)
+
+    def test_stride_ten_shares_one_decode_but_keeps_three_distinct_frames(self):
+        capture = Capture()
+        cv = SimpleNamespace(VideoCapture=lambda path: capture, CAP_PROP_POS_MSEC=2,
+                             COLOR_BGR2RGB=3, cvtColor=lambda frame, mode: frame)
+        pil = SimpleNamespace(Image=SimpleNamespace(fromarray=lambda i:
+            "hand draw_visual" if i >= 18 else "hand"))
+        nearby, close = deque(maxlen=2), deque(maxlen=2)
+        with patch.dict(sys.modules, {"cv2": cv, "PIL": pil}), patch(
+            "workspace.hint_alpha.video_test.probe_video",
+            return_value={"fps": 50., "frame_count": 21, "duration_seconds": .42},
+        ), patch.object(capture, "get", lambda prop: capture.index * 20.):
+            burst = tuple(iter_video_samples("fixture", sample_interval_seconds=.2,
+                                             retry_samples=nearby, close_samples=close))
+        self.assertEqual([s[0] for s in burst], [0, 10, 20])
+        self.assertEqual([s[0] for s in nearby], [16, 18])
+        self.assertEqual([s[0] for s in close], [18, 19])
+        self.assertIs(nearby[-1], close[0])
+        chosen = _retry_layout(burst, nearby, "x", self.detector, {}, close)
+        self.assertEqual([s[0] for s in chosen], [18, 19, 20])
+        duplicate = [close[0], (19, close[0][1], close[1][2])]
+        self.assertIs(_retry_layout(burst, nearby, "x", self.detector, {}, duplicate), burst)
