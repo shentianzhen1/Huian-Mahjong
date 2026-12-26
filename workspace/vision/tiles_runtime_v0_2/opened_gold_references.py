@@ -84,6 +84,24 @@ class OpenedGoldReferenceClassifier:
         """Independent shape score for weak dot-suit candidates in trial mode."""
         return self._ink_scores(image, candidate, DOTS, (60,), .88)
 
+    def trial_badged_draw(self, image, candidate):
+        """Verify a dot draw under a warm-colored top-center UI badge."""
+        import numpy as np
+        if candidate not in DOTS:
+            return None
+        rgb = np.asarray(image.convert("RGB"))
+        h, w = rgb.shape[:2]
+        if min(h, w) < 16:
+            return None
+        r, g, b = rgb[:h//5, w//4:3*w//4].astype(np.int16).transpose(2, 0, 1)
+        if ((r > 170) & (r-g > 20) & (g-b > 50)).mean() < .20:
+            return None
+        evidence = self.trial_dot_ink(image, candidate)
+        if (evidence and evidence['second'] >= .88
+                and evidence['score'] - evidence['rival'] >= .12):
+            return evidence
+        return None
+
     def trial_concealed_ink(self, image, candidate):
         """Playable faces use the ordinary tile scale, not the smaller indicator."""
         family = DOTS if candidate in DOTS else BAMBOO if candidate in BAMBOO else HONORS
