@@ -34,9 +34,16 @@ STRUCTURAL_INPUT_ISSUES = {
 
 def _concealed_gold_reference_rejections(row):
     components = (row.get('identity_observations') or {}).get('components') or ()
+    # runtime_public_adapter builds own_hand in this same component order.
+    # Preserve raw classifier rejections, but skip slots resolved by the trial.
+    concealed = [item for item in components
+                 if item.get('region_candidate') in {'hand', 'draw_visual'}]
+    hand = (row.get('snapshot') or {}).get('own_hand') or ()
     return (
-        item for item in components
-        if item.get('region_candidate') in {'hand', 'draw_visual'}
+        item for index, item in enumerate(concealed)
+        if not (row.get('hand_source_trial') and len(hand) == len(concealed)
+                and hand[index] not in (None, '', 'UNKNOWN')
+                and hand[index] == item.get('candidate_tile_id'))
         and item.get('tile_id') in (None, '', 'UNKNOWN')
         and item.get('identity_reason') == 'class_missing_real_gold_skin_example'
     )
@@ -48,6 +55,17 @@ def _primary_advice_blocker(row):
     issues = set(hint.get('issues') or ())
     if row.get('hand_boundary_pending') or issues & {
             'live_hand_boundary_unconfirmed', 'replay_hand_boundary_unconfirmed'}:
+        if not isinstance(row.get('snapshot'), dict) or 'hand_trusted' not in row['snapshot']:
+            return 'hand_boundary'
+        # An OCR gap can coincide with independent visual failures.
+        # Pending itself masks Gold, so never infer a Gold failure from it.
+        if row.get('geometry_untrusted') is True:
+            return 'geometry'
+        if (row.get('snapshot') or {}).get('hand_trusted') is False and (
+                issues & STRUCTURAL_INPUT_ISSUES['hand_identity']):
+            return 'hand_identity'
+        if 'basic_hand_number_unreadable' in issues and 'concealed_hand_count_invalid' in issues:
+            return 'concealed_hand_count'
         return 'hand_boundary'
     if row.get('geometry_untrusted') is True:
         return 'geometry'
