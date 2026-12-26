@@ -45,7 +45,7 @@ def _matching_ink(item, indicator):
                 "below_confidence_threshold", "class_missing_real_gold_skin_example"}
             or ink.get("tile") != indicator["tile_id"]
             or item.get("candidate_tile_id") != ink.get("tile")
-            or ink.get("tile") not in ({f"S{i}" for i in range(1, 10)}
+            or ink.get("tile") not in ({f"{s}{i}" for s in ("S", "P") for i in range(1, 10)}
                                        | {"E", "SOUTH", "W", "N", "R", "G", "B"})):
         return False
     best, second, rival = (ink.get(k) for k in ("score", "second", "rival"))
