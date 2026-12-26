@@ -161,6 +161,33 @@ class RuntimeAdvice:
     gold_source_trial: bool = False
 
 
+def _isolated_gold(report, captured):
+    """Build a Gold-only trial input, leaving the rejected layout untouched."""
+    from .gold_source_trial import trial_opened_gold_report
+    frames = report.get("frames") or ()
+    evidence = report.get("gold_identity_observations") or ()
+    if (report.get("isolated_upper_indicator") is not True
+            or report.get("geometry_untrusted") is not True
+            or report.get("reason") != "geometry_not_stable" or report.get("components")
+            or not isinstance(frames, (list, tuple)) or not isinstance(evidence, list)
+            or not 3 <= len(frames) <= 5
+            or any(isinstance(f, bool) or not isinstance(f, (int, str)) for f in frames)
+            or len(set(frames)) != len(frames)
+            or [e.get("frame") for e in evidence if isinstance(e, dict)] != list(frames)
+            or len(evidence) != len(frames)
+            or not report.get("geometry_issues")
+            or set(report["geometry_issues"]) - {
+                "no_trusted_frames", "layout_not_stable_across_frames"}):
+        return None
+    indicator = dict(evidence[-1], region_candidate="gold")
+    isolated = dict(session=report.get("session"), stream_epoch=report.get("stream_epoch", 0),
+                    frames=frames, components=[indicator], geometry_untrusted=False,
+                    gold_identity_observations=evidence)
+    qualified, _ = trial_opened_gold_report(isolated)
+    snapshot = current_snapshot_from_runtime(qualified, timestamp_seconds=captured)
+    return snapshot.gold_tile if snapshot.gold_trusted else None
+
+
 def evaluate_runtime_report(
     report,
     *,
@@ -201,6 +228,14 @@ def evaluate_runtime_report(
     snapshot = current_snapshot_from_runtime(adapter_report, timestamp_seconds=captured)
     pending = (_ACTIVE_HAND_BOUNDARY_PENDING.get() if hand_boundary_pending is None
                else hand_boundary_pending)
+    if trial and experimental and meld_trial and not pending:
+        isolated = _isolated_gold(report, captured)
+        if isolated is not None:
+            trial_gold = (isolated,)
+            snapshot = replace(snapshot, gold_tile=isolated, gold_trusted=True,
+                adapter_issues=tuple(i for i in snapshot.adapter_issues
+                                     if i != "runtime_gold_not_fully_trusted")
+                               + ("isolated_upper_indicator",))
     continuity = continuity or _ACTIVE_CONTINUITY.get()
     manual_gold = manual_gold or _ACTIVE_MANUAL_GOLD.get()
     basic = bool(pending and experimental and continuity is not None
