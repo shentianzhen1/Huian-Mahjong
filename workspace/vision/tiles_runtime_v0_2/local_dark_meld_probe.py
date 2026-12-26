@@ -36,7 +36,7 @@ def _overlap_fraction(first, second):
     return area / min(w*h, bw*bh)
 
 
-def propose_local_meld_components(baseline, proposals):
+def propose_local_meld_components(baseline, proposals, *, include_left=False):
     """Append local dark faces only when every proposed group is complete.
 
     Original component objects and all hand/Gold observations remain intact.
@@ -56,7 +56,8 @@ def propose_local_meld_components(baseline, proposals):
                 continue
             sx, sy, sw, sh = seed['pixel_bbox']
             if (abs(y-sy) <= sh*.2 and abs(h-sh) <= sh*.25
-                    and -sw*.1 <= x-(sx+sw) <= sw*.45):
+                    and (-sw*.1 <= x-(sx+sw) <= sw*.45
+                         or (include_left and -sw*.2 <= sx-(x+w) <= sw*.45))):
                 additions.append({**item, 'region_candidate': 'meld',
                                   'frame': seed.get('frame'), 'session': seed.get('session'),
                                   'confidence': .76, 'gold_skin': False})
