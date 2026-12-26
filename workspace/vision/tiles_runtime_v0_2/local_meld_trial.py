@@ -53,10 +53,19 @@ def _backed_stack(frame, image, *, short=False):
         return frame
     hands = [c for c in frame.components if c.region_candidate == 'hand']
     unknown = [c for c in frame.components if c.region_candidate == 'unknown']
-    if (len(unknown) != 1 or unknown[0].gold_skin
-            or (not short and (len(hands) != 13 or any(
-                c.region_candidate == 'meld' for c in frame.components)))):
+    if len(unknown) != 1 or unknown[0].gold_skin:
         return frame
+    if not short:
+        melds = [c for c in frame.components if c.region_candidate == 'meld']
+        if len(hands) == 10 and len(melds) == 3:
+            from .local_dark_meld_probe import complete_gap_groups
+            if (not complete_gap_groups([c.to_dict() for c in melds])
+                    or max(c.pixel_bbox[0] + c.pixel_bbox[2] for c in melds)
+                    > min(c.pixel_bbox[0] for c in hands)
+                    or sum(c.region_candidate == 'draw_visual' for c in frame.components) > 1):
+                return frame
+        elif len(hands) != 13 or melds:
+            return frame
     x, y, w, h = unknown[0].pixel_bbox
     first = min(c.pixel_bbox[0] for c in frame.components if c.region_candidate in ('hand', 'meld'))
     if not (w > 0 and h > 0 and .85*w < first-x-w < 2*w
