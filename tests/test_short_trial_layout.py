@@ -9,6 +9,7 @@ from workspace.vision.tiles_runtime_v0_2.local_dark_meld_probe import propose_lo
 class Face:
     region_candidate: str
     pixel_bbox: tuple
+    gold_skin: bool = False
 
     def to_dict(self):
         return dict(region_candidate=self.region_candidate, pixel_bbox=self.pixel_bbox)
@@ -90,3 +91,30 @@ class ShortTrialTests(unittest.TestCase):
             for invalid in (lifted([-1], extra=()), lifted([-1, -2]), lifted([-1], 825),
                             lifted([-1], 740), lifted([-1], extra=(Face('draw_visual', (2700, 800, 100, 150)),))):
                 self.assertTrue(_short_row(invalid).geometry_untrusted)
+
+    def test_reversed_short_row_requires_real_faces_and_empty_draw_gap(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest('requires numpy')
+        from workspace.vision.tiles_runtime_v0_2.local_meld_trial import _reversed_short_row
+        left = [Face('hand', (350*g + 100*i, 800, 98, 120))
+                for g in range(3) for i in range(3)]
+        hand = [Face('meld' if i else 'draw_visual', (1100+100*i, 800, 100, 150))
+                for i in range(7)]
+        gap = Face('meld', (1797, 800, 66, 150))
+        draw = Face('meld', (1860, 800, 100, 150))
+        raw = Frame(tuple([*left, *hand, gap, draw]),
+                    ('meld_candidates_detected', 'dark_meld_gap_recovered'), False)
+        visible = {c.pixel_bbox for c in raw.components if c is not gap}
+        pixels = np.zeros((960, 2000, 3), dtype=np.uint8)
+        for invalid in (visible | {gap.pixel_bbox}, visible - {hand[3].pixel_bbox}):
+            self.assertIs(_reversed_short_row(raw, pixels, invalid), raw)
+        pixels[850:900, 1820:1840] = 210
+        self.assertIs(_reversed_short_row(raw, pixels, visible), raw)
+        pixels.fill(0)
+        result = _reversed_short_row(raw, pixels, visible)
+        self.assertEqual([c.region_candidate for c in result.components],
+                         ['meld']*9 + ['hand']*7 + ['draw_visual'])
+        self.assertEqual({c.pixel_bbox for c in result.components}, visible)
+        self.assertEqual(len(raw.components), 18)
