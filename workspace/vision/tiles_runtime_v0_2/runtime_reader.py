@@ -287,6 +287,12 @@ def _classify_runtime_component(
             shape = classifier.trial_aligned_shape(crop, prediction.tile_id)
             if shape and shape["score"] >= confidence_threshold:
                 item["trial_aligned_shape"] = shape
+        if (not any(key in item for key in ("trial_dot_ink", "trial_scaled_ink", "trial_aligned_shape"))
+                and prediction.tile_id in {f"P{i}" for i in range(1, 10)}
+                and 0 <= prediction.confidence < .35 and hasattr(classifier, "trial_honor_recheck")):
+            evidence = classifier.trial_honor_recheck(crop)
+            if evidence and evidence["score"] >= confidence_threshold:
+                item["trial_scaled_ink"] = evidence
     if (component.region_candidate in {"hand", "draw_visual"} and gold_skin
             and reason in {"below_confidence_threshold", "class_missing_real_gold_skin_example"}
             and hasattr(classifier, "trial_concealed_ink")):
