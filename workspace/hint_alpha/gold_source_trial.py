@@ -3,13 +3,40 @@ import math
 from numbers import Real
 from huian._legacy import env
 
-_INK = {'trial_dot_ink', 'trial_scaled_ink'}
+_INK = {'trial_dot_ink', 'trial_scaled_ink', 'trial_aligned_shape'}
 _REASONS = {'class_not_cross_session_validated_in_region', 'class_missing_real_gold_skin_example'}
+
+
+def _with_aligned_shape(item):
+    shape = item.get("trial_aligned_shape")
+    raw = item.get("tile_confidence")
+    if (not isinstance(shape, dict) or item.get("tile_id") != "UNKNOWN"
+            or item.get("identity_reason") != "below_confidence_threshold"
+            or isinstance(raw, bool) or not isinstance(raw, Real) or not 0 <= raw < .82):
+        return item
+    best, contrast, rival, second = (shape.get(k) for k in ("score", "contrast", "rival", "second"))
+    if not all(isinstance(v, Real) and not isinstance(v, bool)
+               and math.isfinite(v) and 0 <= v <= 1 for v in (best, contrast, rival, second)):
+        return item
+    tile, original = shape.get("tile"), item.get("candidate_tile_id")
+    if (tile not in {f"{s}{i}" for s in ("P", "M") for i in range(1, 10)}
+            or best < .97 or contrast < .94 or best - rival < .09 or second > best):
+        return item
+    # A disagreeing weak dot ranking needs two strong matching references.
+    if original != tile and not (tile.startswith("P") and original in {
+            f"P{i}" for i in range(1, 10)} and raw < .50 and second >= .96
+            and best - rival >= .13):
+        return item
+    return dict(item, candidate_tile_id=tile, tile_confidence=best,
+                original_template_score=raw, original_candidate=original,
+                identity_reason="trial_aligned_shape")
 
 
 def _with_ink(item):
     if item.get('identity_reason') in _INK:
         return {}  # Internal marker cannot be supplied by a raw observation.
+    if "trial_aligned_shape" in item:
+        return _with_aligned_shape(item) if len(_INK.intersection(item)) == 1 else item
     scaled = 'trial_scaled_ink' in item
     if scaled and 'trial_dot_ink' in item:
         return item
