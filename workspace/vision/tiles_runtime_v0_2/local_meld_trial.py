@@ -165,6 +165,47 @@ def _two_group_left(original, proposals):
     return result if groups and len(groups) == 2 else original
 
 
+def _reversed_short_row(frame, pixels, bright_boxes):
+    """Recover three left triplets when the longest cluster won the hand role."""
+    faces = sorted((c for c in frame.components if c.region_candidate != 'gold'),
+                   key=lambda c: c.pixel_bbox[0])
+    if (frame.geometry_untrusted or 'dark_meld_gap_recovered' not in frame.issues
+            or [c.region_candidate for c in faces] != ['hand']*9 + ['draw_visual'] + ['meld']*8):
+        return frame
+    left, hand, gap, draw = faces[:9], faces[9:16], faces[16], faces[17]
+    # Only the inferred box in the draw gap may lack direct pixel evidence.
+    if (gap.pixel_bbox in bright_boxes or any(c.pixel_bbox not in bright_boxes
+            for c in [*left, *hand, draw]) or any(c.gold_skin for c in left)):
+        return frame
+    x, y, w, h = hand[0].pixel_bbox
+    stop = hand[-1].pixel_bbox[0] + hand[-1].pixel_bbox[2]
+    start = draw.pixel_bbox[0]
+    gx, gy, gw, gh = gap.pixel_bbox
+    if (min(w, h) <= 0 or not .45*w <= start-stop <= .80*w
+            or abs(gx-stop) > .10*w or abs(gx+gw-start) > .10*w
+            or abs(gy-y) > .06*h or abs(gh-h) > .06*h
+            or not .45*w <= x-left[-1].pixel_bbox[0]-left[-1].pixel_bbox[2] <= 1.25*w
+            or any(abs(b-y) > .05*h or abs(c-w) > .08*w or abs(d-h) > .06*h
+                   for _, b, c, d in (f.pixel_bbox for f in [*hand, draw]))
+            or any(not .70*h <= f.pixel_bbox[3] <= .88*h for f in left)):
+        return frame
+    # Require a uniform dark table strip, not a hidden tile or animation.
+    strip = pixels[y+h//5:y+4*h//5, stop+int(.1*w):start-int(.1*w)]
+    if not strip.size or strip.max() >= 130 or strip.std(axis=(0, 1)).max() > 10:
+        return frame
+    def role(c):
+        if c.region_candidate == 'gold':
+            return c
+        return replace(c, region_candidate=('meld' if c in left else
+                                             'draw_visual' if c is draw else 'hand'))
+    candidate = replace(frame, components=tuple(role(c) for c in frame.components if c is not gap),
+                        geometry_untrusted=True)
+    checked = _short_row(candidate)
+    if checked.geometry_untrusted:
+        return frame
+    return replace(checked, issues=(*checked.issues, 'trial_reversed_short_row'))
+
+
 def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True):
     import cv2
     import numpy as np
@@ -185,6 +226,12 @@ def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True)
     # >150 mask to the original image's >130 mask, without a global monkeypatch
     # or any change to the original pixels later used for classification.
     pixels = cv2.cvtColor(np.asarray(image.convert('RGB')), cv2.COLOR_RGB2BGR)
+    if ('dark_meld_gap_recovered' in baseline.issues and not short
+            and sum(c.region_candidate == 'hand' for c in baseline.components) == 9):
+        corrected = _reversed_short_row(
+            baseline, pixels, set(_bright_boxes(pixels, edge_seams=edge_seams)))
+        if corrected is not baseline:
+            return corrected
     proposal_pixels = np.minimum(pixels.astype(np.uint16) + 20, 255).astype(np.uint8)
     proposals = [dict(pixel_bbox=box, normalized_bbox=_normalized(box, *image.size),
                       region_candidate='unknown', frame=frame, session=session)
