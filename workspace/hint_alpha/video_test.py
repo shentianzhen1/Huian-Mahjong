@@ -127,6 +127,7 @@ def iter_video_samples(
     stop_event=None,
     retry_samples=None,
     close_samples=None,
+    recovery_requested=None,
 ):
     """Yield source-frame samples from the original video without resizing."""
     import cv2
@@ -192,6 +193,9 @@ def iter_video_samples(
             # A fast transition may settle only in the last two source frames.
             close = (close_samples is not None and gap >= 2
                      and (2 * stride - offset % (2 * stride)) in (1, 2))
+            if (close_samples is not None and stride >= 4 and recovery_requested is not None
+                    and stride - offset % (2 * stride) in (1, 2) and recovery_requested()):
+                close = True
             if regular or nearby or close:
                 ok, frame = cap.retrieve()
                 if not ok:
@@ -605,6 +609,35 @@ def _window_diagnostics(runtime):
     }
 
 
+def _recovery_burst(close, endpoint, previous, detector, session, cache):
+    """Check a fresh intermediate triplet without carrying advice across motion."""
+    if len(close) != 2 or detector is None or previous is None:
+        return None
+    samples = (*close, endpoint)
+    if [s[0] for s in samples] != list(range(endpoint[0]-2, endpoint[0]+1)):
+        return None
+    times = [previous, *(s[1] for s in samples)]
+    if (not all(math.isfinite(t) for t in times)
+            or not all(a < b for a, b in zip(times, times[1:]))
+            or times[-1] - previous > .4):
+        return None
+    expected = None
+    for frame, _, image in samples:
+        key = (session, frame)
+        if key not in cache:
+            cache[key] = detector(image, frame=frame, session=session)
+            while len(cache) > 12:
+                cache.pop(next(iter(cache)))
+        geometry = cache[key]
+        counts = Counter(c.region_candidate for c in geometry.components)
+        if (geometry.geometry_untrusted or counts['unknown'] or counts['draw_visual'] > 1
+                or counts['hand'] not in (4, 7, 10, 13, 16)
+                or (expected is not None and counts != expected)):
+            return None
+        expected = counts
+    return samples
+
+
 def _retry_layout(burst, nearby, session, detector, cache, close=()):
     """Choose one three-frame window before any stateful advice evaluation."""
     if len(nearby) != 2 or burst[-1][1] - burst[0][1] > 0.8:
@@ -782,13 +815,18 @@ def run_video_test(
     decode_error = None
     close_samples = deque(maxlen=2)
     nearby = deque(maxlen=2) if reference_packet is not None and retry_layout else None
+    def recovery_requested():
+        return bool(runtime_rows and runtime_rows[-1].get('geometry_untrusted')
+                    and 'layout_not_stable_across_frames' in (runtime_rows[-1].get('geometry_issues') or ()))
+
     samples = iter_video_samples(
         path,
         start_seconds=start_seconds,
         duration_seconds=duration_seconds,
         sample_interval_seconds=sample_interval_seconds,
         stop_event=stop_event,
-        **({"retry_samples": nearby, "close_samples": close_samples} if nearby is not None else {}),
+        **({"retry_samples": nearby, "close_samples": close_samples,
+            "recovery_requested": recovery_requested} if nearby is not None else {}),
     )
     while True:
         try:
@@ -809,9 +847,16 @@ def run_video_test(
         if len(window) < 3:
             continue
         candidate_windows += 1
-        if reference_packet is not None and candidate_windows % 2 == 0:
-            continue
-        burst = tuple(window)
+        intermediate = reference_packet is not None and candidate_windows % 2 == 0
+        if intermediate:
+            if nearby is None or not recovery_requested() or not runtime_resources:
+                continue
+            burst = _recovery_burst(close_samples, sample, previous_captured,
+                                    runtime_resources.get("geometry_detector"), session, geometry_cache)
+            if burst is None:
+                continue
+        else:
+            burst = tuple(window)
         current_seconds = burst[-1][1]
         # Retry fresh two-frame OCR during an unresolved hand transition.
         # Stable hands retain the normal interval; no reused OCR authorizes reset.
@@ -939,7 +984,7 @@ def run_video_test(
             }
 
         original_burst = burst
-        if (nearby and runtime_resources is not None and reference_packet is not None
+        if (not intermediate and nearby and runtime_resources is not None and reference_packet is not None
                 and (not pending or replay_advice_kwargs["pipeline"].continuity.unreadable)):
             detector = runtime_resources.get("geometry_detector")
             if detector is not None:
@@ -951,6 +996,8 @@ def run_video_test(
             reader=replay_runtime_reader,
             **({**replay_advice_kwargs, "previous_captured": previous_captured} if reference_packet is not None else {}),
         )
+        if intermediate:
+            runtime["motion_recovery"] = True
         if burst is not original_burst:
             runtime["layout_retry_original_frames"] = [s[0] for s in original_burst]
         previous_captured = burst[-1][1]
@@ -1022,6 +1069,11 @@ def run_video_test(
             row.get("basic_without_hand_number", False) for row in runtime_rows
         )
     if nearby is not None:
+        recovery = [row for row in runtime_rows if row.get("motion_recovery")]
+        source["motion_recovery_interval_seconds"] = sample_interval_seconds
+        result["runtime"]["motion_recovery_windows"] = len(recovery)
+        result["runtime"]["motion_recovery_advice_windows"] = sum(
+            row["display_allowed"] for row in recovery)
         recovered = [row for row in runtime_rows if "layout_retry_original_frames" in row]
         result["runtime"]["layout_retry_windows"] = len(recovered)
         result["runtime"]["layout_retry_advice_windows"] = sum(
