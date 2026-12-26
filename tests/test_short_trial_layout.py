@@ -71,3 +71,22 @@ class ShortTrialTests(unittest.TestCase):
         for proposals in ([], [dict(left, frame=2)], [dict(left, session='other')],
                           [left, dict(left, pixel_bbox=(650, 800, 98, 120))]):
             self.assertIs(_two_group_left(row, proposals), row)
+
+    def test_single_lift_requires_aligned_draw_and_complete_groups(self):
+        for count, groups in ((4, 4), (7, 3)):
+            frame = layout(count, groups)
+            draw = Face('draw_visual', (1450 + count*105 + 55, 800, 100, 150))
+            def lifted(indices, y=777, extra=(draw,)):
+                parts = list(frame.components)
+                for index in indices:
+                    x, _, w, h = parts[index].pixel_bbox
+                    parts[index] = Face('hand', (x, y, w, h))
+                return replace(frame, components=tuple(parts) + extra)
+            for slot in (-1, -count):
+                source = lifted([slot])
+                result = _short_row(source)
+                self.assertFalse(result.geometry_untrusted)
+                self.assertEqual(result.components, source.components)
+            for invalid in (lifted([-1], extra=()), lifted([-1, -2]), lifted([-1], 825),
+                            lifted([-1], 740), lifted([-1], extra=(Face('draw_visual', (2700, 800, 100, 150)),))):
+                self.assertTrue(_short_row(invalid).geometry_untrusted)
