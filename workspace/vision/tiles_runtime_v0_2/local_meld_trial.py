@@ -103,7 +103,7 @@ def _backed_stack(frame, image, *, short=False):
     return frame
 
 
-def _short_row(frame):
+def _short_row(frame, *, pixels=None):
     """Require positive evidence for every group before accepting a short row."""
     from .local_dark_meld_probe import complete_gap_groups
     hands = sorted(c.pixel_bbox for c in frame.components if c.region_candidate == 'hand')
@@ -124,12 +124,26 @@ def _short_row(frame):
         # The UI can lift one tile while showing a separate draw. Keep every
         # original box and require the other faces to share the draw baseline.
         draws = [c.pixel_bbox for c in frame.components if c.region_candidate == 'draw_visual']
-        if len(draws) != 1:
-            return frame
-        x, y, dw, dh = draws[0]
-        gap = x - hands[-1][0] - hands[-1][2]
-        if (not .25*w <= gap <= 1.25*w or abs(dw-w) > .10*w or abs(dh-h) > .10*h
-                or any(abs(b[2]-w) > .10*w for b in hands)
+        if draws:
+            x, y, dw, dh = draws[0]
+            gap = x - hands[-1][0] - hands[-1][2]
+            if not .25*w <= gap <= 1.25*w or abs(dw-w) > .10*w or abs(dh-h) > .10*h:
+                return frame
+        else:
+            # Without a draw, require six peers and a fully visible, empty
+            # draw area. Never infer an absent tile from a cropped frame.
+            if pixels is None or len(hands) != 7:
+                return frame
+            y = median(b[1] for b in hands)
+            end = hands[-1][0] + hands[-1][2]
+            x0, x1 = round(end + .2*w), round(end + 2.25*w)
+            y0, y1 = round(y - .2*h), round(y + h)
+            if y0 < 0 or y1 > pixels.shape[0] or x0 < 0 or x1 > pixels.shape[1]:
+                return frame
+            area = pixels[y0:y1, x0:x1]
+            if not area.size or area.max() >= 130 or area.std(axis=(0, 1)).max() > 10:
+                return frame
+        if (any(abs(b[2]-w) > .10*w for b in hands)
                 or sum(abs(y-b[1]) <= .04*h for b in hands) != len(hands)-1
                 or sum(.12*h <= y-b[1] <= .19*h for b in hands) != 1):
             return frame
@@ -241,11 +255,11 @@ def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True)
     if recovered is original and not short:
         recovered = _two_group_left(original, proposals)
     if recovered is original:
-        return _short_row(baseline) if short else baseline
+        return _short_row(baseline, pixels=pixels) if short else baseline
     additions = tuple(GeometryComponent(tuple(c['pixel_bbox']), tuple(c['normalized_bbox']),
                       'meld', .76, frame, session, False) for c in recovered[len(original):])
     result = replace(baseline, components=(*baseline.components, *additions))
-    return _short_row(result) if short else result
+    return _short_row(result, pixels=pixels) if short else result
 
 
 def with_local_meld_trial(resources):
