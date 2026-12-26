@@ -38,3 +38,37 @@ class HighlightTests(unittest.TestCase):
                        dict(trial_highlight=dict(tile='P6', score=.819))]:
             report = dict(components=[dict(raw, **change)])
             self.assertEqual(trial_hand_report(report), (report, ()))
+
+    @unittest.skipUnless(find_spec('numpy') and find_spec('PIL'), 'requires vision extras')
+    def test_draw_checks_top_center_and_dot_bank(self):
+        from PIL import Image, ImageDraw
+        classifier = OpenedGoldReferenceClassifier(Mock(), ())
+        evidence = dict(tile='P5', score=.96, second=.93, rival=.80)
+        classifier.trial_dot_ink = Mock(return_value=evidence)
+        image = Image.new('RGB', (100, 150), 'white')
+        self.assertIsNone(classifier.trial_badged_draw(image, 'P5'))
+        ImageDraw.Draw(image).rectangle((30, 0, 70, 26), fill=(238, 140, 22))
+        self.assertIsNone(classifier.trial_badged_draw(image, 'M5'))
+        classifier.trial_dot_ink.assert_not_called()
+        self.assertEqual(classifier.trial_badged_draw(image, 'P5'), evidence)
+        for bad in (None, dict(evidence, second=.87), dict(evidence, rival=.85)):
+            classifier.trial_dot_ink.return_value = bad
+            self.assertIsNone(classifier.trial_badged_draw(image, 'P5'))
+
+    def test_draw_requires_consistent_scores_and_matching_ordinary_dot(self):
+        ink = dict(tile='P5', score=.96, second=.93, rival=.80)
+        item = dict(region_candidate='draw_visual', gold_skin=False, tile_id='UNKNOWN',
+                    identity_reason='below_confidence_threshold', candidate_tile_id='P5',
+                    trial_badged_draw=ink, tile_confidence=.81)
+        result, used = trial_hand_report(dict(components=[item]))
+        self.assertEqual(used, ('P5',))
+        self.assertEqual(item['tile_id'], 'UNKNOWN')
+        self.assertEqual(result['components'][0]['original_template_score'], .81)
+        for change in (dict(region_candidate='hand'), dict(gold_skin=True),
+                       dict(candidate_tile_id='P6'), dict(identity_reason='invalid_confidence'),
+                       dict(tile_confidence=.83), dict(trial_badged_draw=dict(ink, rival=.90)),
+                       dict(trial_badged_draw=dict(ink, score=float('nan'))),
+                       dict(trial_badged_draw=dict(ink, second=.85)),
+                       dict(trial_badged_draw=dict(ink, second=.98))):
+            report = dict(components=[dict(item, **change)])
+            self.assertEqual(trial_hand_report(report), (report, ()))

@@ -310,6 +310,17 @@ def _classify_runtime_component(
                 cross_session_classes=cross_session, confidence_threshold=confidence_threshold)
             if retry_reason in {"accepted", "class_not_cross_session_validated_in_region"}:
                 item["trial_highlight"] = dict(tile=prediction.tile_id, score=score)
+    if (component.region_candidate == "draw_visual" and not gold_skin
+            and reason == "below_confidence_threshold"
+            and hasattr(classifier, "trial_badged_draw")):
+        evidence = classifier.trial_badged_draw(crop, prediction.tile_id)
+        if evidence:
+            _, retry_reason = identity_gate(
+                prediction.tile_id, evidence["score"], region=gate_region,
+                covered_classes=covered_by_region.get(gate_region, set()),
+                cross_session_classes=cross_session, confidence_threshold=confidence_threshold)
+            if retry_reason in {"accepted", "class_not_cross_session_validated_in_region"}:
+                item["trial_badged_draw"] = evidence
     item.update({
         "classification_crop_bbox": list(crop_bbox),
         "candidate_tile_id": prediction.tile_id,
