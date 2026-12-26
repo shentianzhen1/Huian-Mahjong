@@ -63,6 +63,11 @@ class OpenedGoldReferenceClassifier:
         """Independent shape score for weak dot-suit candidates in trial mode."""
         return self._ink_scores(image, candidate, DOTS, (60,), .88)
 
+    def trial_concealed_ink(self, image, candidate):
+        """Playable faces use the ordinary tile scale, not the smaller indicator."""
+        family = BAMBOO if candidate in BAMBOO else HONORS
+        return self._ink_scores(image, candidate, family, (60,), .95)
+
     def trial_scaled_ink(self, image, candidate):
         family = BAMBOO if candidate in BAMBOO else HONORS
         return self._ink_scores(image, candidate, family, (68,), .95)

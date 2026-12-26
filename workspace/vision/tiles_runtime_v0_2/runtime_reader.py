@@ -282,6 +282,12 @@ def _classify_runtime_component(
             scaled = classifier.trial_scaled_ink(crop, prediction.tile_id)
             if scaled and scaled["score"] >= confidence_threshold:
                 item["trial_scaled_ink"] = scaled
+    if (component.region_candidate in {"hand", "draw_visual"} and gold_skin
+            and reason in {"below_confidence_threshold", "class_missing_real_gold_skin_example"}
+            and hasattr(classifier, "trial_concealed_ink")):
+        evidence = classifier.trial_concealed_ink(crop, prediction.tile_id)
+        if evidence and evidence["score"] >= confidence_threshold:
+            item["trial_concealed_ink"] = evidence
     item.update({
         "classification_crop_bbox": list(crop_bbox),
         "candidate_tile_id": prediction.tile_id,
