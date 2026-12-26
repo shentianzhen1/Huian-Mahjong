@@ -11,6 +11,27 @@ class OpenedGoldReferenceClassifier:
     def __getattr__(self, name):
         return getattr(self.ordinary, name)
 
+    def trial_highlight_score(self, crop, candidate, region):
+        """Verify orange selection tint on an ordinary concealed face only."""
+        import numpy as np
+        from PIL import Image
+        if candidate not in DOTS | WAN:
+            return None
+        rgb = np.asarray(crop.convert("RGB"))
+        h, w = rgb.shape[:2]
+        if h < 8 or w < 8:
+            return None
+        r, g, b = rgb[h//5:-h//5, w//5:-w//5].astype(np.int16).transpose(2, 0, 1)
+        orange = (r >= 160) & (r - g >= 55) & (g - b >= 50) & (b <= 60)
+        if orange.mean() < .30:
+            return None
+        # The tint suppresses blue and green. Keep the same crop and bank.
+        red = Image.fromarray(rgb[:, :, 0]).convert("RGB")
+        prediction = self.ordinary.classify(red, region=region)
+        if prediction.tile_id == candidate and .82 <= prediction.confidence <= 1:
+            return float(prediction.confidence)
+        return None
+
     def _scores(self, image):
         import cv2
         from workspace.vision.tiles_v0_1.template_classifier import _feature
