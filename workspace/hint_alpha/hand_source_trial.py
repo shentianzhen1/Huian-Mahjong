@@ -63,6 +63,15 @@ def trial_hand_report(report):
         changed = dict(item)
         score = item.get('tile_confidence')
         matched = _matching_ink(item, indicator)
+        highlight = item.get('trial_highlight')
+        highlighted = (isinstance(highlight, dict) and item.get('region_candidate') == 'hand'
+                       and item.get('gold_skin') is False
+                       and item.get('identity_reason') == 'below_confidence_threshold'
+                       and _valid_score(score, 0) and score < .82
+                       and highlight.get('tile') == item.get('candidate_tile_id')
+                       and _valid_score(highlight.get('score'), .82))
+        if highlighted:
+            score = highlight['score']
         if matched:
             score = item["trial_concealed_ink"]["score"]
         source_only = item.get('identity_reason') == 'class_not_cross_session_validated_in_region'
@@ -71,13 +80,16 @@ def trial_hand_report(report):
             and item.get('gold_skin') is True
             and item.get('concealed_gold_reference_supported') is True)
         if (item.get('region_candidate') in {'hand', 'draw_visual'}
-                and (source_only or referenced_gold_skin or matched)
+                and (source_only or referenced_gold_skin or matched or highlighted)
                 and item.get('tile_id') == 'UNKNOWN'
                 and item.get('candidate_tile_id') in env.BASE_TILES
                 and not isinstance(score, bool) and isinstance(score, Real)
                 and math.isfinite(score) and 0.82 <= score <= 1.):
             changed.update(tile_id=item['candidate_tile_id'], identity_reason='accepted',
                            original_identity_reason=item['identity_reason'])
+            if highlighted:
+                changed.update(original_template_score=item['tile_confidence'],
+                               tile_confidence=score, trial_source="orange_highlight")
             if matched:
                 changed.update(original_template_score=item.get("tile_confidence"),
                                tile_confidence=score, trial_source="concealed_ink")

@@ -293,6 +293,17 @@ def _classify_runtime_component(
         evidence = classifier.trial_concealed_ink(crop, prediction.tile_id)
         if evidence and evidence["score"] >= confidence_threshold:
             item["trial_concealed_ink"] = evidence
+    if (component.region_candidate == "hand" and not gold_skin
+            and reason == "below_confidence_threshold"
+            and hasattr(classifier, "trial_highlight_score")):
+        score = classifier.trial_highlight_score(crop, prediction.tile_id, gate_region)
+        if score is not None:
+            _, retry_reason = identity_gate(
+                prediction.tile_id, score, region=gate_region,
+                covered_classes=covered_by_region.get(gate_region, set()),
+                cross_session_classes=cross_session, confidence_threshold=confidence_threshold)
+            if retry_reason in {"accepted", "class_not_cross_session_validated_in_region"}:
+                item["trial_highlight"] = dict(tile=prediction.tile_id, score=score)
     item.update({
         "classification_crop_bbox": list(crop_bbox),
         "candidate_tile_id": prediction.tile_id,
