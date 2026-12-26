@@ -48,3 +48,26 @@ class TrialInkTests(unittest.TestCase):
         from workspace.vision.tiles_runtime_v0_2.opened_gold_references import OpenedGoldReferenceClassifier
         classifier = OpenedGoldReferenceClassifier(None, (), [('P9', None)])
         self.assertIsNone(classifier.trial_dot_ink(None, 'P9'))
+
+    def test_weak_dot_requires_explicit_strong_honor_evidence_on_every_frame(self):
+        report = fixture()
+        for item in report['components'] + report['gold_identity_observations']:
+            del item['trial_dot_ink']
+            item['trial_scaled_ink'] = dict(tile='E', score=.99, second=.94,
+                                            rival=.80, honor_recheck=True)
+        original = deepcopy(report)
+        result, used = trial_opened_gold_report(report)
+        self.assertEqual(used, ('E',) * 3)
+        self.assertEqual(result['components'][0]['original_candidate'], 'P9')
+        self.assertEqual(result['components'][0]['original_template_score'], .21)
+        self.assertEqual(original, report)
+        for bad in (dict(honor_recheck=False), dict(score=.97), dict(second=.92),
+                    dict(rival=.85), dict(tile='S1'), dict(tile='W'), dict(score=float('nan'))):
+            changed = deepcopy(report)
+            changed['gold_identity_observations'][1]['trial_scaled_ink'].update(bad)
+            self.assertEqual(trial_opened_gold_report(changed)[1], ())
+        for bad in (dict(tile_confidence=.35), dict(candidate_tile_id='M1'),
+                    dict(trial_dot_ink={})):
+            changed = deepcopy(report)
+            changed['components'][0].update(bad)
+            self.assertEqual(trial_opened_gold_report(changed)[1], ())
