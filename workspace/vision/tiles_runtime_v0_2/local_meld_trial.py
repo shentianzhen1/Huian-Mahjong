@@ -233,7 +233,15 @@ def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True)
              and any(c.region_candidate == 'meld' for c in baseline.components))
     stacked = _backed_stack(baseline, image, short=short)
     if stacked is not baseline:
-        return _short_row(stacked) if short else stacked
+        if not short:
+            return stacked
+        checked = _short_row(stacked)
+        if (not checked.geometry_untrusted
+                or sum(c.region_candidate == 'hand' for c in stacked.components) != 4
+                or sum(c.region_candidate == 'meld' for c in stacked.components) != 12):
+            return checked
+        # A confirmed stack can coexist with a dim edge on another group.
+        baseline = stacked
     if (baseline.geometry_untrusted and not short) or not any(c.region_candidate == 'meld' for c in baseline.components):
         return baseline
     # _bright_boxes reads HSV value only. Adding20 with saturation changes its
@@ -252,6 +260,15 @@ def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True)
                  for box in _bright_boxes(proposal_pixels, edge_seams=edge_seams)]
     original = [c.to_dict() for c in baseline.components]
     recovered = propose_local_meld_components(original, proposals, include_left=short)
+    if 'trial_backed_stack' in baseline.issues:
+        # Only complete the rightmost visible pair. Do not extend the stack.
+        if len(recovered) != len(original) + 1:
+            return baseline
+        last = max((c.pixel_bbox for c in baseline.components if c.region_candidate == 'meld'))
+        x, _, width, _ = recovered[-1]['pixel_bbox']
+        if not (-.1*last[2] <= x-last[0]-last[2] <= .2*last[2]
+                and .85*last[2] <= width <= 1.15*last[2]):
+            return baseline
     if recovered is original and not short:
         recovered = _two_group_left(original, proposals)
     if recovered is original:
