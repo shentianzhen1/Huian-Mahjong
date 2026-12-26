@@ -20,7 +20,7 @@ class ReplaySlotDiagnosticsTests(unittest.TestCase):
     def test_pending_ocr_preserves_independent_visual_diagnosis(self):
         row = dict(hand_boundary_pending=True, hint=dict(issues=['gold_untrusted']))
         self.assertEqual(_primary_advice_blocker(row), 'hand_boundary')
-        self.assertEqual(_primary_advice_blocker(dict(row, geometry_untrusted=True)), 'geometry')
+        self.assertEqual(_primary_advice_blocker(dict(row, geometry_untrusted=True, snapshot=dict(hand_trusted=False))), 'geometry')
         row['snapshot'] = dict(hand_trusted=False)
         row['hint'] = dict(issues=['hand_untrusted'])
         self.assertEqual(_primary_advice_blocker(row), 'hand_identity')
