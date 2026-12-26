@@ -47,17 +47,18 @@ def _split_row(frame):
 
 
 
-def _backed_stack(frame, image):
+def _backed_stack(frame, image, *, short=False):
     """Count one 3+1 footprint only. Never assign identities to hidden faces."""
-    if frame.geometry_untrusted:
+    if frame.geometry_untrusted and not short:
         return frame
     hands = [c for c in frame.components if c.region_candidate == 'hand']
     unknown = [c for c in frame.components if c.region_candidate == 'unknown']
-    if (len(hands) != 13 or len(unknown) != 1 or unknown[0].gold_skin
-            or any(c.region_candidate == 'meld' for c in frame.components)):
+    if (len(unknown) != 1 or unknown[0].gold_skin
+            or (not short and (len(hands) != 13 or any(
+                c.region_candidate == 'meld' for c in frame.components)))):
         return frame
     x, y, w, h = unknown[0].pixel_bbox
-    first = min(c.pixel_bbox[0] for c in hands)
+    first = min(c.pixel_bbox[0] for c in frame.components if c.region_candidate in ('hand', 'meld'))
     if not (w > 0 and h > 0 and .85*w < first-x-w < 2*w
             and .9*w <= median(c.pixel_bbox[2] for c in hands) <= 1.1*w
             and 1.1*h <= median(c.pixel_bbox[3] for c in hands) <= 1.4*h
@@ -93,6 +94,35 @@ def _backed_stack(frame, image):
     return frame
 
 
+def _short_row(frame):
+    """Require positive evidence for every group before accepting a short row."""
+    from .local_dark_meld_probe import complete_gap_groups
+    hands = sorted(c.pixel_bbox for c in frame.components if c.region_candidate == 'hand')
+    expected = {7: 3, 4: 4}.get(len(hands))
+    if (not expected or any(c.region_candidate == 'unknown' for c in frame.components)
+            or sum(c.region_candidate == 'draw_visual' for c in frame.components) > 1
+            or set(frame.issues) - {'component_count_outside_reviewed_range',
+                'meld_candidates_detected', 'dark_meld_gap_recovered', 'gold_unreadable',
+                'stacked_meld_overlap_recovered', 'trial_backed_stack'}):
+        return frame
+    w = median(b[2] for b in hands)
+    h = median(b[3] for b in hands)
+    if (min(w, h) <= 0 or any(abs(b[1]-hands[0][1]) > .10*h or abs(b[3]-h) > .10*h
+                              for b in hands)
+            or any(not -.05*w <= b[0]-a[0]-a[2] <= .20*w for a, b in zip(hands, hands[1:]))):
+        return frame
+    melds = [c.to_dict() for c in frame.components if c.region_candidate == 'meld']
+    groups = complete_gap_groups(melds)
+    if not groups or len(groups) != expected:
+        return frame
+    if any(x+width > hands[0][0] or not .60*h <= height <= .95*h
+           for x, _, width, height in (m['pixel_bbox'] for m in melds)):
+        return frame
+    return replace(frame, geometry_untrusted=False, issues=tuple(
+        i for i in frame.issues if i != 'component_count_outside_reviewed_range'
+    ) + ('trial_short_row_complete_groups',))
+
+
 def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True):
     import cv2
     import numpy as np
@@ -100,10 +130,14 @@ def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True)
     from .local_dark_meld_probe import propose_local_meld_components
     baseline = detect_dynamic_geometry(image, frame=frame, session=session, edge_seams=edge_seams)
     baseline = _split_row(baseline)
-    stacked = _backed_stack(baseline, image)
+    short = (baseline.geometry_untrusted
+             and 'component_count_outside_reviewed_range' in baseline.issues
+             and sum(c.region_candidate == 'hand' for c in baseline.components) in (4, 7)
+             and any(c.region_candidate == 'meld' for c in baseline.components))
+    stacked = _backed_stack(baseline, image, short=short)
     if stacked is not baseline:
-        return stacked
-    if baseline.geometry_untrusted or not any(c.region_candidate == 'meld' for c in baseline.components):
+        return _short_row(stacked) if short else stacked
+    if (baseline.geometry_untrusted and not short) or not any(c.region_candidate == 'meld' for c in baseline.components):
         return baseline
     # _bright_boxes reads HSV value only. Adding20 with saturation changes its
     # >150 mask to the original image's >130 mask, without a global monkeypatch
@@ -114,12 +148,13 @@ def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True)
                       region_candidate='unknown', frame=frame, session=session)
                  for box in _bright_boxes(proposal_pixels, edge_seams=edge_seams)]
     original = [c.to_dict() for c in baseline.components]
-    recovered = propose_local_meld_components(original, proposals)
+    recovered = propose_local_meld_components(original, proposals, include_left=short)
     if recovered is original:
-        return baseline
+        return _short_row(baseline) if short else baseline
     additions = tuple(GeometryComponent(tuple(c['pixel_bbox']), tuple(c['normalized_bbox']),
                       'meld', .76, frame, session, False) for c in recovered[len(original):])
-    return replace(baseline, components=(*baseline.components, *additions))
+    result = replace(baseline, components=(*baseline.components, *additions))
+    return _short_row(result) if short else result
 
 
 def with_local_meld_trial(resources):
