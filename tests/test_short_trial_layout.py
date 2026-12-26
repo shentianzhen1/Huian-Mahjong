@@ -144,3 +144,35 @@ class ShortTrialTests(unittest.TestCase):
         self.assertIs(_short_row(frame, pixels=pixels), frame)
         pixels[800:950, 2250:2350] = 85
         self.assertIs(_short_row(frame, pixels=pixels), frame)
+
+    def test_stack_does_not_skip_dim_final_triplet(self):
+        try:
+            import cv2
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest('requires vision extras')
+        from unittest.mock import patch
+        from workspace.vision.tiles_runtime_v0_2 import dynamic_geometry as geom
+        from workspace.vision.tiles_runtime_v0_2.local_meld_trial import detect_local_meld_trial
+
+        def face(x, y, h, role):
+            return geom.GeometryComponent((x, y, 100, h), (0., 0., .05, .1), role, .45, 1, 's')
+        parts = [face(200, 800, 100, 'unknown')]
+        parts.extend(face(x, 825, 100, 'meld') for x in
+                     (450, 550, 650, 800, 900, 1000, 1150, 1250))
+        parts.extend(face(1550 + 100*i, 825, 125, 'hand') for i in range(4))
+        frame = geom.GeometryFrame(tuple(parts), True, Frame.issues, 1, 's')
+        im = Image.new('RGB', (2000, 1000))
+        draw = ImageDraw.Draw(im)
+        draw.rectangle((100, 825, 399, 924), fill=(60, 120, 5))
+        draw.rectangle((200, 800, 299, 907), fill='white')
+
+        def check(boxes):
+            with patch.object(geom, 'detect_dynamic_geometry', return_value=frame), patch.object(
+                    geom, '_bright_boxes', return_value=boxes):
+                return detect_local_meld_trial(im, frame=1, session='s')
+        result = check([(1350, 825, 100, 100)])
+        self.assertFalse(result.geometry_untrusted)
+        self.assertEqual(sum(c.region_candidate == 'meld' for c in result.components), 13)
+        for boxes in ([], [(1350, 825, 60, 100)], [(1390, 825, 100, 100)]):
+            self.assertTrue(check(boxes).geometry_untrusted)
