@@ -55,6 +55,8 @@ def _primary_advice_blocker(row):
     issues = set(hint.get('issues') or ())
     if row.get('hand_boundary_pending') or issues & {
             'live_hand_boundary_unconfirmed', 'replay_hand_boundary_unconfirmed'}:
+        if not isinstance(row.get('snapshot'), dict) or 'hand_trusted' not in row['snapshot']:
+            return 'hand_boundary'
         # An OCR gap can coincide with independent visual failures.
         # Pending itself masks Gold, so never infer a Gold failure from it.
         if row.get('geometry_untrusted') is True:
