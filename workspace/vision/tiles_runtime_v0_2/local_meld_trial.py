@@ -116,10 +116,23 @@ def _short_row(frame):
         return frame
     w = median(b[2] for b in hands)
     h = median(b[3] for b in hands)
-    if (min(w, h) <= 0 or any(abs(b[1]-hands[0][1]) > .10*h or abs(b[3]-h) > .10*h
-                              for b in hands)
+    if (min(w, h) <= 0 or any(abs(b[3]-h) > .10*h for b in hands)
             or any(not -.05*w <= b[0]-a[0]-a[2] <= .20*w for a, b in zip(hands, hands[1:]))):
         return frame
+    raised = any(abs(b[1]-hands[0][1]) > .10*h for b in hands)
+    if raised:
+        # The UI can lift one tile while showing a separate draw. Keep every
+        # original box and require the other faces to share the draw baseline.
+        draws = [c.pixel_bbox for c in frame.components if c.region_candidate == 'draw_visual']
+        if len(draws) != 1:
+            return frame
+        x, y, dw, dh = draws[0]
+        gap = x - hands[-1][0] - hands[-1][2]
+        if (not .25*w <= gap <= 1.25*w or abs(dw-w) > .10*w or abs(dh-h) > .10*h
+                or any(abs(b[2]-w) > .10*w for b in hands)
+                or sum(abs(y-b[1]) <= .04*h for b in hands) != len(hands)-1
+                or sum(.12*h <= y-b[1] <= .19*h for b in hands) != 1):
+            return frame
     melds = [c.to_dict() for c in frame.components if c.region_candidate == 'meld']
     groups = complete_gap_groups(melds)
     if not groups or len(groups) != expected:
@@ -129,7 +142,7 @@ def _short_row(frame):
         return frame
     return replace(frame, geometry_untrusted=False, issues=tuple(
         i for i in frame.issues if i != 'component_count_outside_reviewed_range'
-    ) + ('trial_short_row_complete_groups',))
+    ) + ('trial_short_row_complete_groups',) + (('trial_single_raised_face',) if raised else ()))
 
 
 def _two_group_left(original, proposals):
