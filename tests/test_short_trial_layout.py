@@ -118,3 +118,61 @@ class ShortTrialTests(unittest.TestCase):
                          ['meld']*9 + ['hand']*7 + ['draw_visual'])
         self.assertEqual({c.pixel_bbox for c in result.components}, visible)
         self.assertEqual(len(raw.components), 18)
+
+    def test_lift_without_draw_needs_six_level_peers_and_clear_space(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest('requires numpy')
+        pixels = np.zeros((1000, 2600, 3), dtype=np.uint8)
+        def lifted(count, groups, slots):
+            source = layout(count, groups)
+            parts = list(source.components)
+            for slot in slots:
+                x, _, w, h = parts[slot].pixel_bbox
+                parts[slot] = Face('hand', (x, 777, w, h))
+            return replace(source, components=tuple(parts))
+        for index in (-7, -4, -1):
+            frame = lifted(7, 3, [index])
+            result = _short_row(frame, pixels=pixels)
+            self.assertFalse(result.geometry_untrusted)
+            self.assertEqual(result.components, frame.components)
+        for bad in (lifted(7, 3, [-1, -2]), lifted(4, 4, [-1]), lifted(7, 2, [-1])):
+            self.assertIs(_short_row(bad, pixels=pixels), bad)
+        self.assertIs(_short_row(frame, pixels=pixels[:, :2300]), frame)
+        pixels[800:950, 2250:2350] = 205
+        self.assertIs(_short_row(frame, pixels=pixels), frame)
+        pixels[800:950, 2250:2350] = 85
+        self.assertIs(_short_row(frame, pixels=pixels), frame)
+
+    def test_stack_does_not_skip_dim_final_triplet(self):
+        try:
+            import cv2
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest('requires vision extras')
+        from unittest.mock import patch
+        from workspace.vision.tiles_runtime_v0_2 import dynamic_geometry as geom
+        from workspace.vision.tiles_runtime_v0_2.local_meld_trial import detect_local_meld_trial
+
+        def face(x, y, h, role):
+            return geom.GeometryComponent((x, y, 100, h), (0., 0., .05, .1), role, .45, 1, 's')
+        parts = [face(200, 800, 100, 'unknown')]
+        parts.extend(face(x, 825, 100, 'meld') for x in
+                     (450, 550, 650, 800, 900, 1000, 1150, 1250))
+        parts.extend(face(1550 + 100*i, 825, 125, 'hand') for i in range(4))
+        frame = geom.GeometryFrame(tuple(parts), True, Frame.issues, 1, 's')
+        im = Image.new('RGB', (2000, 1000))
+        draw = ImageDraw.Draw(im)
+        draw.rectangle((100, 825, 399, 924), fill=(60, 120, 5))
+        draw.rectangle((200, 800, 299, 907), fill='white')
+
+        def check(boxes):
+            with patch.object(geom, 'detect_dynamic_geometry', return_value=frame), patch.object(
+                    geom, '_bright_boxes', return_value=boxes):
+                return detect_local_meld_trial(im, frame=1, session='s')
+        result = check([(1350, 825, 100, 100)])
+        self.assertFalse(result.geometry_untrusted)
+        self.assertEqual(sum(c.region_candidate == 'meld' for c in result.components), 13)
+        for boxes in ([], [(1350, 825, 60, 100)], [(1390, 825, 100, 100)]):
+            self.assertTrue(check(boxes).geometry_untrusted)
