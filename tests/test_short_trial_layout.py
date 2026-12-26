@@ -118,3 +118,29 @@ class ShortTrialTests(unittest.TestCase):
                          ['meld']*9 + ['hand']*7 + ['draw_visual'])
         self.assertEqual({c.pixel_bbox for c in result.components}, visible)
         self.assertEqual(len(raw.components), 18)
+
+    def test_lift_without_draw_needs_six_level_peers_and_clear_space(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest('requires numpy')
+        pixels = np.zeros((1000, 2600, 3), dtype=np.uint8)
+        def lifted(count, groups, slots):
+            source = layout(count, groups)
+            parts = list(source.components)
+            for slot in slots:
+                x, _, w, h = parts[slot].pixel_bbox
+                parts[slot] = Face('hand', (x, 777, w, h))
+            return replace(source, components=tuple(parts))
+        for index in (-7, -4, -1):
+            frame = lifted(7, 3, [index])
+            result = _short_row(frame, pixels=pixels)
+            self.assertFalse(result.geometry_untrusted)
+            self.assertEqual(result.components, frame.components)
+        for bad in (lifted(7, 3, [-1, -2]), lifted(4, 4, [-1]), lifted(7, 2, [-1])):
+            self.assertIs(_short_row(bad, pixels=pixels), bad)
+        self.assertIs(_short_row(frame, pixels=pixels[:, :2300]), frame)
+        pixels[800:950, 2250:2350] = 205
+        self.assertIs(_short_row(frame, pixels=pixels), frame)
+        pixels[800:950, 2250:2350] = 85
+        self.assertIs(_short_row(frame, pixels=pixels), frame)
