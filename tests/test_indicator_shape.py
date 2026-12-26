@@ -68,3 +68,18 @@ class ShapeTests(unittest.TestCase):
         draw.rectangle((200, 908, 299, 924), fill=green)
         result = _backed_stack(source, im)
         self.assertEqual(sum(c.region_candidate == 'meld' for c in result.components), 4)
+
+        # Ten concealed faces plus an existing triplet still allow one stack.
+        triplet = [face(450 + i*100, 825, 100, 'meld') for i in range(3)]
+        def mixed(group):
+            return GeometryFrame(tuple([parts[0], *group, *parts[4:]]), False, (), 1, 's')
+        pair = mixed(triplet)
+        recovered = _backed_stack(pair, im)
+        self.assertEqual(sum(c.region_candidate == 'meld' for c in recovered.components), 7)
+        self.assertEqual([c for c in recovered.components if c.region_candidate == 'hand'], parts[4:])
+        for group in (triplet[:2], [*triplet[:2], face(720, 825, 100, 'meld')],
+                      [face(700+i*100, 825, 100, 'meld') for i in range(3)]):
+            invalid = mixed(group)
+            self.assertIs(_backed_stack(invalid, im), invalid)
+        draw.rectangle((200, 908, 299, 924), fill='white')
+        self.assertIs(_backed_stack(pair, im), pair)
