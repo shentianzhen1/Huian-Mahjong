@@ -221,10 +221,10 @@ def evaluate_runtime_report(
         adapter_report = {**report, 'geometry_untrusted': True,
                           'geometry_issues': ['experimental_meld_geometry_requires_trial']}
     if trial and experimental:
-        from .hand_source_trial import trial_hand_report
-        adapter_report, trial_tiles = trial_hand_report(adapter_report)
         from .gold_source_trial import trial_opened_gold_report
         adapter_report, trial_gold = trial_opened_gold_report(adapter_report)
+        from .hand_source_trial import trial_hand_report
+        adapter_report, trial_tiles = trial_hand_report(adapter_report)
     snapshot = current_snapshot_from_runtime(adapter_report, timestamp_seconds=captured)
     pending = (_ACTIVE_HAND_BOUNDARY_PENDING.get() if hand_boundary_pending is None
                else hand_boundary_pending)
