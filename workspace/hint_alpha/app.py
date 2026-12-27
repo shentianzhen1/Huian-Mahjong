@@ -1089,7 +1089,8 @@ class HintAlphaApp(tk.Tk):
                     f"{allowed} | 手牌框={diagnostics['hand_boxes']} | "
                     f"已认={diagnostics['hand_identities']} | "
                     f"未知={diagnostics['hand_unknown']} | 金={gold}\n"
-                    + format_replay_window_blocker(blocker, runtime.get("geometry_issues") or ())
+                    + (runtime.get("completion_message") or format_replay_window_blocker(
+                        blocker, runtime.get("geometry_issues") or ()))
                 )
                 if public.get("error"):
                     self.video_test_public_status.set(
@@ -1140,6 +1141,8 @@ class HintAlphaApp(tk.Tk):
                     "Runtime Vision："
                     f"{runtime['accepted_windows']}接受 / "
                     f"{runtime['blocked_windows']}阻塞 | "
+                    f"结构完成{runtime.get('structure_complete_windows', 0)}窗"
+                    f"（疑似操作按钮{runtime.get('complete_with_possible_action_pair', 0)}窗） | "
                     f"手牌可信{runtime['trusted_hand_windows']}窗 | "
                     f"金牌可信{runtime['trusted_gold_windows']}窗 | "
                     f"金牌票数={gold_votes or 'none'}\n"
@@ -1822,6 +1825,8 @@ class HintAlphaApp(tk.Tk):
                     report['prior_identity_captured'] = samples[-2][1]
             else:
                 report = read_identity()
+            from .video_test import possible_action_pair
+            report["possible_action_pair"] = possible_action_pair(images[-1])
             report["experimental_edge_seams"] = edge_seams
             report["stream_epoch"] = generation
             report["runtime_elapsed_seconds"] = time.monotonic() - started
@@ -1924,7 +1929,7 @@ class HintAlphaApp(tk.Tk):
         return "向听提示：状态暂不可解释；不输出建议"
 
     @staticmethod
-    def _format_runtime_advice(advisory, *, experimental, promoted):
+    def _format_runtime_advice(advisory, *, experimental, promoted, action_pair=False):
         # Missing trusted inputs are an actual Vision abstention, even when
         # Runtime has not passed its formal promotion gate. Surface the cause.
         if not advisory.hint.allowed:
@@ -1939,6 +1944,9 @@ class HintAlphaApp(tk.Tk):
             prefix = "试用（牌面来源未验证） "
         if "basic_hand_number_unreadable" in (getattr(advisory.hint, "issues", ()) or ()):
             prefix += "局号未读出 · 仅基础建议 "
+        if getattr(advisory.hint, "phase", None) == "POST_DRAW_COMPLETE":
+            from .video_test import completion_message
+            return prefix + "向听提示：" + completion_message(action_pair)
         return prefix + HintAlphaApp._format_shanten_hint(advisory.hint)
 
     def _consume_runtime_result(self):
@@ -2057,8 +2065,10 @@ class HintAlphaApp(tk.Tk):
         if draw_gap:
             self.blocked_detail.set("摸牌尚未确认，等待牌面稳定后重新识别。")
         self.hint_latency.set(capture_to_hint_text(captured, time.monotonic(), displayed=display_allowed))
+        action_pair = (display_allowed and result.phase == "POST_DRAW_COMPLETE"
+                       and report.get("possible_action_pair") is True)
         self.hint_status.set(self._format_runtime_advice(
-            advisory, experimental=experimental,
+            advisory, experimental=experimental, action_pair=action_pair,
             promoted=runtime_promoted_for_hint,
         ))
 
@@ -2067,7 +2077,7 @@ class HintAlphaApp(tk.Tk):
             result.phase,
             result.shanten,
             display_allowed,
-            retry_reason, motion_retry,
+            retry_reason, motion_retry, action_pair,
             tuple((item.discard, item.shanten) for item in result.best_discards),
             snapshot.gold_tile,
             snapshot.own_hand,
@@ -2093,6 +2103,7 @@ class HintAlphaApp(tk.Tk):
                     "runtime_frames": report.get("frames", []),
                     "motion_recovery": motion_retry,
                     "early_check_requested": retry_reason,
+                    "possible_completion_action_pair": action_pair,
                     "captured_monotonic": captured,
                     "runtime_elapsed_seconds": report.get("runtime_elapsed_seconds"),
                     "identity_rejections": {
