@@ -79,8 +79,6 @@ class HintAlphaApp(tk.Tk):
         if experimental_runtime_advisory:
             title += " [UNPROMOTED Runtime]"
         self.title(title)
-        self.geometry("1220x760")
-        self.minsize(980, 620)
         self.demo = demo
         self.experimental_runtime_advisory = bool(experimental_runtime_advisory)
 
@@ -123,7 +121,7 @@ class HintAlphaApp(tk.Tk):
         self.manual_active = False
         self.manual_tiles = []
         self.manual_revision = 0
-        self.manual_gold_status = tk.StringVar(value="本局金牌：自动识别；可手动选择")
+        self.manual_gold_status = tk.StringVar(value="本局金牌：自动识别")
         self.single_source_hand_trial = tk.BooleanVar(value=False)
         self.experimental_hand_packet = None
         try:
@@ -225,14 +223,14 @@ class HintAlphaApp(tk.Tk):
         style.configure("TCheckbutton", background="#ffffff", foreground="#24354b")
         style.map("TCheckbutton", background=[("active", "#eef4fc")])
         style.configure("TNotebook", background="#edf2f8", bordercolor="#d6e0ed")
-        style.configure("TNotebook.Tab", background="#e3ebf6", foreground="#38516f", padding=(10, 5))
+        style.configure("TNotebook.Tab", background="#e3ebf6", foreground="#38516f", padding=(16, 7))
         style.map("TNotebook.Tab",
                   background=[("selected", "#ffffff"), ("active", "#f0f5fc")],
                   foreground=[("selected", "#164a8a")])
         style.configure("TLabelframe", background="#ffffff", bordercolor="#d6e0ed")
         style.configure("TLabelframe.Label", background="#ffffff", foreground="#24354b")
         style.configure("DiagnosticHeading.TLabel", foreground="#164a8a", font=("", 10, "bold"))
-        style.configure("TButton", padding=(7, 3), background="#f4f7fb", foreground="#24354b",
+        style.configure("TButton", width=-4, padding=(9, 5), background="#f4f7fb", foreground="#24354b",
                         bordercolor="#cbd8e8")
         style.map("TButton", background=[("active", "#e7effa")],
                   foreground=[("disabled", "#66788e")])
@@ -244,17 +242,39 @@ class HintAlphaApp(tk.Tk):
         style.configure("Horizontal.TProgressbar", background="#2e70c8", troughcolor="#e5edf8",
                         bordercolor="#d6e0ed")
 
+        style.configure("Hint.TFrame", background="#102b46")
+        style.configure("Hint.TLabel", background="#102b46", foreground="#f4f9ff",
+                        font=("Microsoft YaHei UI", 13, "bold"))
+        style.configure("HintTitle.TLabel", background="#102b46", foreground="#62e2cb",
+                        font=("Microsoft YaHei UI", 10, "bold"))
+        style.configure("HintMeta.TLabel", background="#102b46", foreground="#bfd3e7")
+        style.configure("Muted.TLabel", foreground="#506883")
+        style.configure("Section.TLabel", foreground="#123658",
+                        font=("Microsoft YaHei UI", 11, "bold"))
+
+    def _advice_banner(self, parent):
+        panel = ttk.Frame(parent, style="Hint.TFrame", padding=(16, 10))
+        panel.pack(fill="x", pady=(0, 10))
+        line = ttk.Frame(panel, style="Hint.TFrame")
+        line.pack(fill="x")
+        ttk.Label(line, text="向听与弃牌建议", style="HintTitle.TLabel").pack(side="left")
+        ttk.Label(line, textvariable=self.hint_latency, style="HintMeta.TLabel").pack(side="right")
+        label = self._wrapped_status(panel, self.simple_hint)
+        label.configure(style="Hint.TLabel")
+        label.pack(fill="x", pady=(4, 0))
+        return label
+
     def _build(self):
         self._configure_ui_style()
-        width = min(1320, max(1040, self.winfo_screenwidth() - 64))
+        width = min(1320, max(960, self.winfo_screenwidth() - 48))
         height = min(820, max(620, self.winfo_screenheight() - 100))
         self.geometry(f"{width}x{height}")
-        self.minsize(1040, 620)
+        self.minsize(960, 600)
 
         top = ttk.Frame(self, padding=(10, 8))
         top.pack(fill="x")
-        ttk.Label(top, text="目标窗口").grid(row=0, column=0)
-        self.selector = ttk.Combobox(top, state="readonly", width=26)
+        ttk.Label(top, text="投屏窗口", style="DiagnosticHeading.TLabel").grid(row=0, column=0)
+        self.selector = ttk.Combobox(top, state="readonly", width=14)
         self.selector.grid(row=0, column=1, sticky="ew", padx=6)
         top.columnconfigure(1, weight=1)
         ttk.Button(top, text="刷新", command=self.refresh).grid(row=0, column=2)
@@ -281,11 +301,12 @@ class HintAlphaApp(tk.Tk):
         ttk.Label(gold_controls, textvariable=self.manual_gold_status).pack(side="left")
         ttk.Button(gold_controls, text="手动选金牌", command=self.open_manual_gold).pack(side="left", padx=8)
         ttk.Button(gold_controls, text="下一局 / 清除金牌", command=self.clear_manual_gold).pack(side="left")
-        ttk.Checkbutton(gold_controls, text="试用识别（牌面来源未验证）",
+        ttk.Checkbutton(gold_controls, text="试用识别（来源未验证）",
                         variable=self.single_source_hand_trial, command=self._toggle_hand_source_trial).pack(side="left", padx=8)
         ttk.Button(gold_controls, text="加载参考样本", command=self.open_hand_reference_packet).pack(side="left")
 
-        ttk.Label(top, textvariable=self.reference_pack_status).grid(row=2, column=0, columnspan=9, sticky='w', pady=(4, 0))
+        # Keep Stop accessible even when a replay is open.
+        self.live_options = gold_controls
 
         self.notebook = ttk.Notebook(self)
         self.notebook.pack(fill="both", expand=True, padx=10, pady=(0, 8))
@@ -303,16 +324,29 @@ class HintAlphaApp(tk.Tk):
         self.notebook.add(diagnostic, text="识别诊断")
         self.notebook.add(video_test, text="录像复盘")
 
-        # --- 实时流水：打牌时默认看的页面 ---
+        def sync_options(_event):
+            if self.notebook.select() == str(video_test):
+                gold_controls.grid_remove()
+            else:
+                gold_controls.grid()
+        self.notebook.bind("<<NotebookTabChanged>>", sync_options, add="+")
+
+        # The banner shares the same filtered text as the auxiliary window.
+        self.live_advice_label = self._advice_banner(realtime)
         header = ttk.Frame(realtime)
         header.pack(fill="x", pady=(0, 8))
         ttk.Label(
-            header, textvariable=self.match_header_status, font=("", 16, "bold")
+            header, textvariable=self.match_header_status, style="Section.TLabel"
         ).pack(side="left", anchor="w")
         ttk.Label(
-            header, textvariable=self.score_header_status, font=("", 14, "bold")
+            header, textvariable=self.score_header_status, style="Section.TLabel"
         ).pack(side="right", anchor="e")
 
+        health = ttk.Frame(realtime)
+        health.pack(side="bottom", fill="x", pady=(6, 0))
+        ttk.Separator(health).pack(fill="x", pady=(0, 4))
+        ttk.Label(health, textvariable=self.health_status, style="Muted.TLabel").pack(side="left")
+        ttk.Button(health, text="浮窗提示", command=self.open_assistant).pack(side="right")
         live_body = ttk.Panedwindow(realtime, orient="horizontal")
         live_body.pack(fill="both", expand=True)
 
@@ -322,12 +356,12 @@ class HintAlphaApp(tk.Tk):
         live_body.add(snapshot_panel, weight=2)
 
         ttk.Label(
-            timeline_panel, text="牌局流水", font=("", 12, "bold")
+            timeline_panel, text="牌局流水", style="Section.TLabel"
         ).pack(anchor="w", pady=(0, 6))
         timeline_wrap = ttk.Frame(timeline_panel)
         timeline_wrap.pack(fill="both", expand=True)
         self.timeline_text = tk.Text(
-            timeline_wrap,
+            timeline_wrap, width=36, height=5, spacing3=4,
             wrap="word",
             state="disabled",
             borderwidth=0,
@@ -349,70 +383,25 @@ class HintAlphaApp(tk.Tk):
         self.timeline_text.tag_configure("opponent", foreground="#f87171")
         self.timeline_text.tag_configure("unknown", foreground="#9ca3af")
 
-        ttk.Label(
-            snapshot_panel, text="当前桌面摘要", font=("", 12, "bold")
-        ).pack(anchor="w", pady=(0, 8))
-        for variable in (
-            self.table_hand_status,
-            self.table_meld_status,
-            self.opponent_meld_status,
-            self.turn_status,
-        ):
-            ttk.Label(
-                snapshot_panel, textvariable=variable, wraplength=340, justify="left"
-            ).pack(anchor="w", fill="x", pady=7)
-        ttk.Separator(snapshot_panel).pack(fill="x", pady=10)
-        ttk.Label(
-            snapshot_panel,
-            text=(
-                "实时壳尚未接入双方河牌和对手副露的低层牌面识别。"
-                "缺失动作保持 UNKNOWN，流水不会因单项识别失败而中断。"
-            ),
-            wraplength=340,
-            justify="left",
-        ).pack(anchor="w", fill="x")
+        ttk.Label(snapshot_panel, text="当前牌面", style="Section.TLabel").pack(anchor="w", pady=(0, 5))
+        for variable in (self.table_hand_status, self.table_meld_status,
+                         self.opponent_meld_status, self.turn_status):
+            label = self._wrapped_status(snapshot_panel, variable)
+            if variable is self.table_hand_status:
+                label.configure(style="DiagnosticHeading.TLabel")
+            label.pack(fill="x", pady=4)
+        ttk.Separator(snapshot_panel).pack(fill="x", pady=6)
+        self._wrapped_status(snapshot_panel, self.reference_pack_status).pack(fill="x")
+        ttk.Label(snapshot_panel, text="双方河牌、对方副露尚未接入完整识别。",
+                  style="Muted.TLabel", wraplength=290).pack(anchor="w", pady=4)
 
-        health = ttk.Frame(realtime)
-        health.pack(fill="x", pady=(8, 0))
-        ttk.Separator(health).pack(fill="x", pady=(0, 6))
-        ttk.Label(
-            health, textvariable=self.health_status, font=("", 10, "bold")
-        ).pack(anchor="w")
-
-        # --- AI 提示：只放牌效/建议，不混工程日志 ---
-        ttk.Label(advice, text="AI 提示", font=("", 16, "bold")).pack(
-            anchor="w", pady=(2, 12)
-        )
-        ttk.Label(
-            advice,
-            textvariable=self.simple_hint,
-            wraplength=1180,
-            justify="left",
-            font=("", 13),
-        ).pack(anchor="w", fill="x", pady=6)
-        ttk.Label(advice, textvariable=self.hint_latency).pack(anchor="w")
-        ttk.Separator(advice).pack(fill="x", pady=10)
-        ttk.Label(
-            advice,
-            textvariable=self.table_hand_status,
-            wraplength=1180,
-            justify="left",
-        ).pack(anchor="w", fill="x", pady=5)
-        ttk.Label(
-            advice,
-            textvariable=self.runtime_status,
-            wraplength=1180,
-            justify="left",
-        ).pack(anchor="w", fill="x", pady=5)
-        ttk.Label(
-            advice,
-            text=(
-                "这里只展示通过现有 fail-closed gate 的只读结果。"
-                "CurrentAgent V0.10 未因本次页面调整而升级，Executor 始终关闭。"
-            ),
-            wraplength=1180,
-            justify="left",
-        ).pack(anchor="w", fill="x", pady=(14, 0))
+        self._advice_banner(advice)
+        for heading, variable in (("当前手牌", self.table_hand_status),
+                                  ("识别状态", self.runtime_status)):
+            ttk.Label(advice, text=heading, style="Section.TLabel").pack(anchor="w", pady=(10, 4))
+            self._wrapped_status(advice, variable).pack(fill="x")
+        ttk.Separator(advice).pack(fill="x", pady=12)
+        ttk.Label(advice, text="只读提示  ·  不会自动出牌", style="Muted.TLabel").pack(anchor="w")
 
         body = ttk.Panedwindow(diagnostic, orient="horizontal")
         body.pack(fill="both", expand=True)
@@ -449,7 +438,7 @@ class HintAlphaApp(tk.Tk):
         video_controls.pack(fill="x")
         ttk.Label(video_controls, text="真实对局录像").grid(row=0, column=0, sticky="w")
         video_entry = ttk.Entry(
-            video_controls, textvariable=self.video_test_path, state="readonly", width=72
+            video_controls, textvariable=self.video_test_path, state="readonly", width=22
         )
         video_entry.grid(row=0, column=1, columnspan=5, sticky="ew", padx=6)
         ttk.Button(
@@ -479,7 +468,7 @@ class HintAlphaApp(tk.Tk):
         range_row.pack(fill="x", pady=(6, 0))
         for label, variable in (
             ("起始秒数", self.video_test_start),
-            ("复盘时长（秒，0 表示到结尾）", self.video_test_duration),
+            ("时长（秒，0 到结尾）", self.video_test_duration),
         ):
             ttk.Label(range_row, text=label).pack(side="left")
             ttk.Entry(range_row, textvariable=variable, width=8).pack(side="left", padx=(4, 12))
@@ -502,12 +491,29 @@ class HintAlphaApp(tk.Tk):
             range_row, text="加载复盘素材",
             command=lambda: self.open_hand_reference_packet(replay=True),
         ).pack(side="left", padx=6)
-        ttk.Label(action_row, textvariable=self.video_test_reference_status).pack(side="left", padx=10)
+        replay_status = self._wrapped_status(action_row, self.video_test_reference_status)
+        replay_status.configure(style="Muted.TLabel")
+        replay_status.pack(side="left", fill="x", expand=True, padx=8)
 
         self.video_test_bar = ttk.Progressbar(
             video_test, variable=self.video_test_progress, maximum=100
         )
         self.video_test_bar.pack(fill="x", pady=(0, 10))
+
+        report_buttons = ttk.Frame(video_test)
+        report_buttons.pack(side="bottom", fill="x", pady=(6, 0))
+        self.video_test_open_summary = ttk.Button(
+            report_buttons, text="打开 AI 报告", state="disabled",
+            command=lambda: self._open_replay_output(self.video_test_summary_path),
+        )
+        self.video_test_open_summary.pack(side="left")
+        ttk.Button(
+            report_buttons, text="打开报告文件夹",
+            command=lambda: self._open_replay_output(OUTPUT / "video_tests", folder=True),
+        ).pack(side="left", padx=6)
+        report_path = ttk.Entry(report_buttons, textvariable=self.video_test_report_status,
+                                state="readonly", width=38)
+        report_path.pack(side="left", fill="x", expand=True, padx=(6, 0))
 
         video_body = ttk.Panedwindow(video_test, orient="horizontal")
         video_body.pack(fill="both", expand=True)
@@ -517,7 +523,7 @@ class HintAlphaApp(tk.Tk):
         video_body.add(video_result_frame, weight=2)
 
         self.video_test_canvas = tk.Canvas(
-            video_preview_frame, width=530, height=250, background="#111827", highlightthickness=0
+            video_preview_frame, width=380, height=210, background="#111827", highlightthickness=0
         )
         self.video_test_canvas.pack(fill="both", expand=True)
 
@@ -530,21 +536,6 @@ class HintAlphaApp(tk.Tk):
             self.video_test_public_status,
         ):
             self._wrapped_status(video_result_frame, variable).pack(fill="x", pady=3)
-        report_buttons = ttk.Frame(video_result_frame)
-        report_buttons.pack(side="bottom", fill="x", pady=(6, 0))
-        self.video_test_open_summary = ttk.Button(
-            report_buttons, text="打开 AI 报告", state="disabled",
-            command=lambda: self._open_replay_output(self.video_test_summary_path),
-        )
-        self.video_test_open_summary.pack(side="left")
-        ttk.Button(
-            report_buttons, text="打开报告文件夹",
-            command=lambda: self._open_replay_output(OUTPUT / "video_tests", folder=True),
-        ).pack(side="left", padx=6)
-        report_path = ttk.Entry(video_result_frame, textvariable=self.video_test_report_status,
-                                state="readonly", width=38)
-        report_path.pack(side="bottom", fill="x", pady=(6, 0))
-
         ttk.Separator(video_result_frame).pack(fill="x", pady=10)
         ttk.Label(
             video_result_frame,
@@ -561,7 +552,7 @@ class HintAlphaApp(tk.Tk):
         timeline_wrap.pack(fill="both", expand=True)
         self.video_timeline_text = tk.Text(
             timeline_wrap,
-            height=6,
+            height=5, width=36,
             wrap="word",
             state="disabled",
             borderwidth=0,
@@ -1241,6 +1232,7 @@ class HintAlphaApp(tk.Tk):
             ttk.Label(status, text=title, style="DiagnosticHeading.TLabel").pack(anchor="w", pady=(5, 2))
             self._wrapped_status(status, variable).pack(fill="x", pady=(0, 5))
 
+        self._wrapped_status(report, self.reference_pack_status).pack(fill="x", pady=(0, 6))
         ttk.Label(report, text="版本", style="DiagnosticHeading.TLabel").pack(anchor="w")
         self._wrapped_status(report, self.version_status).pack(fill="x", pady=(4, 10))
         ttk.Label(report, text="证据位置", style="DiagnosticHeading.TLabel").pack(anchor="w")
@@ -1416,7 +1408,7 @@ class HintAlphaApp(tk.Tk):
         pipeline = self.__dict__.get('runtime_advice_pipeline')
         selected = pipeline.manual_gold if pipeline is not None else None
         status.set(f"本局金牌：{self._display_tile(selected.tile_id)}（手动）" if selected
-                   else "本局金牌：自动识别；可手动选择")
+                   else "本局金牌：自动识别")
 
     def _select_manual_gold(self, tile_id):
         pipeline = self.__dict__.get('runtime_advice_pipeline')

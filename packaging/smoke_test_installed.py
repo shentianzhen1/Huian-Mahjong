@@ -127,6 +127,52 @@ window._copy_diagnostics()
 assert window.capture_status.get() in window.clipboard_get()
 assert window.version_status.get() in window.clipboard_get()
 diagnostic.destroy()
+# Exercise actual packaged Tk metrics rather than assume font widths.
+def visible_in_parent(widget):
+    parent = widget.master
+    assert widget.winfo_ismapped(), str(widget)
+    assert widget.winfo_width() > 1 and widget.winfo_height() > 1
+    assert 0 <= widget.winfo_x() <= parent.winfo_width() - widget.winfo_width(), str(widget)
+    assert 0 <= widget.winfo_y() <= parent.winfo_height() - widget.winfo_height(), str(widget)
+
+window.deiconify()
+window.update()
+# The hosted Windows desktop can be smaller than the wide layout.
+# Allow a partially off-screen window to exercise both client sizes.
+window.maxsize(max(1400, window.maxsize()[0]), max(900, window.maxsize()[1]))
+original_hint = window.hint_status.get()
+for size in ('960x600', '1320x820'):
+    window.geometry(size)
+    window.notebook.select(window.realtime_tab)
+    window.hint_status.set('向听提示：可考虑 ' + ' '.join('M%d(向听2)' % n for n in range(1, 9)))
+    window.update()
+    requested = tuple(map(int, size.split('x')))
+    for _ in range(20):
+        if (window.winfo_width(), window.winfo_height()) == requested:
+            break
+        window.after(25)
+        window.update()
+    print('Layout', size, window.winfo_geometry(), 'desktop',
+          window.winfo_screenwidth(), window.winfo_screenheight(), flush=True)
+    assert (window.winfo_width(), window.winfo_height()) == requested, window.winfo_geometry()
+    assert window.live_options.winfo_ismapped()
+    for control in window.selector.master.winfo_children() + window.live_options.winfo_children():
+        visible_in_parent(control)
+    visible_in_parent(window.live_advice_label)
+    assert window.live_advice_label.winfo_height() >= window.live_advice_label.winfo_reqheight()
+    assert window.timeline_text.winfo_height() > 60
+    window.notebook.select(window.video_test_tab)
+    window.update()
+    assert not window.live_options.winfo_ismapped()
+    for control in window.video_test_open_summary.master.winfo_children():
+        visible_in_parent(control)
+    assert window.video_test_canvas.winfo_width() > 300
+    assert window.video_timeline_text.winfo_height() > 40
+window.hint_status.set(original_hint)
+window.notebook.select(window.realtime_tab)
+window.update()
+assert window.live_options.winfo_ismapped()
+assert window.simple_hint.get() == window.live_advice_label.cget('text')
 window.geometry('1040x620')
 window.deiconify()
 window.update()
