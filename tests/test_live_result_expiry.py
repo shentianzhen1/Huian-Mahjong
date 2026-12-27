@@ -423,8 +423,8 @@ class LiveResultExpiryTests(TestCase):
             hand_trusted=True, gold_trusted=True, gold_tile='E',
             meld_trusted=(True, False), melds=(((), (), (), ()), ()))
         result = SimpleNamespace(phase='POST_DRAW_COMPLETE')
-        def show(pair=False, label=None, allowed=True):
-            return app._completion_review(snap, result, allowed, pair, label, '向听提示：完成')
+        def show(pair=False, label=None, allowed=True, clear=True):
+            return app._completion_review(snap, result, allowed, pair, label, '向听提示：完成', clear=clear)
         return snap, show
 
     def test_pass_requires_manual_confirmation_and_same_hand(self):
@@ -433,6 +433,7 @@ class LiveResultExpiryTests(TestCase):
         show()
         self.assertIsNone(app._pass_hand)
         show(True, '自摸')
+        show(clear=False)
         self.assertIsNone(app._pass_hand)
         self.assertEqual(show(), '向听提示：完成')
         self.assertIsNone(app._pass_text)
