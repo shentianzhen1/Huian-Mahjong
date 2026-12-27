@@ -2028,11 +2028,17 @@ class HintAlphaApp(tk.Tk):
         runtime_promoted_for_hint = report.get("safe_for_hint") is True
         display_allowed = advisory.display_allowed
         motion_retry = self.__dict__.get('runtime_motion_retry_active', False)
+        from .video_test import isolated_draw_gap
+        draw_gap = (not display_allowed and not report.get("geometry_untrusted")
+                    and not snapshot.hand_trusted
+                    and isolated_draw_gap(snapshot.own_hand, report.get("components")))
         retry_reason = None
         if not display_allowed and not motion_retry and trial_var is not None and trial_var.get():
             if report.get('geometry_untrusted') is True:
                 if 'layout_not_stable_across_frames' in (report.get('geometry_issues') or ()):
                     retry_reason = 'layout'
+            elif draw_gap:
+                retry_reason = "draw_identity"
             elif snapshot.hand_trusted and 'concealed_hand_count_invalid' in result.issues:
                 # Use the replay priority order so a conflicting or unstable
                 # identity cannot request an early count check.
@@ -2048,6 +2054,8 @@ class HintAlphaApp(tk.Tk):
         self.blocked_detail.set(blocked_guidance(result.issues,
             geometry_untrusted=bool(report.get("geometry_untrusted")),
             promotion_blocked=result.allowed and not display_allowed))
+        if draw_gap:
+            self.blocked_detail.set("摸牌尚未确认，等待牌面稳定后重新识别。")
         self.hint_latency.set(capture_to_hint_text(captured, time.monotonic(), displayed=display_allowed))
         self.hint_status.set(self._format_runtime_advice(
             advisory, experimental=experimental,
