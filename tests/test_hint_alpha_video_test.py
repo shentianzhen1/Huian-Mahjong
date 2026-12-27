@@ -58,6 +58,22 @@ class AutomaticVideoParameterTests(unittest.TestCase):
         self.assertAlmostEqual(automatic_sample_interval(long), 0.3, places=6)
 
 class CompletionCueTests(unittest.TestCase):
+    def test_action_pair_needs_both_labels_and_margin(self):
+        from workspace.hint_alpha.video_test import _classify_controls, _ZIMO, _YOUJIN, _PASS
+        self.assertEqual(_classify_controls(_ZIMO, _PASS), '自摸')
+        self.assertEqual(_classify_controls(_YOUJIN, _PASS), '游金')
+        self.assertIsNone(_classify_controls(_ZIMO, [0] * len(_PASS)))
+        self.assertIsNone(_classify_controls([80] * len(_ZIMO), _PASS))
+        mix = [(x+y)/2 for x, y in zip(_ZIMO, _YOUJIN)]
+        self.assertIsNone(_classify_controls(mix, _PASS))
+
+    def test_no_wait_marker_in_completed_message(self):
+        from workspace.hint_alpha.video_test import completion_message
+        self.assertNotIn('等待', completion_message(False))
+        self.assertIn('自摸 / 过', completion_message(True, '自摸'))
+        self.assertIn('游金 / 过', completion_message(True, '游金'))
+        self.assertNotIn('游金 / 过', completion_message(False, '游金'))
+
     def test_pair_needs_both_controls_and_supported_geometry(self):
         from workspace.hint_alpha.video_test import possible_action_pair
         try:
