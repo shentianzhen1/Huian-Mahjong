@@ -113,6 +113,8 @@ class HintAlphaApp(tk.Tk):
 
         self.live_guard = LiveAdviceGuard()
         self.runtime_frames = deque(maxlen=3)
+        self.runtime_motion_retry_after = None
+        self.runtime_motion_retry_active = False
         self.runtime_busy = False
         self.runtime_worker_thread = None
         self.runtime_result_queue = queue.Queue(maxsize=1)
@@ -1333,6 +1335,8 @@ class HintAlphaApp(tk.Tk):
             self.public_disabled = False
             self.public_result_queue = queue.Queue(maxsize=1)
             self.runtime_frames.clear()
+            self.runtime_motion_retry_after = None
+            self.runtime_motion_retry_active = False
             self.runtime_busy = False
             self.runtime_result_queue = queue.Queue(maxsize=1)
             self.last_runtime_event_key = None
@@ -1660,6 +1664,8 @@ class HintAlphaApp(tk.Tk):
     def _invalidate_advice(self, reason):
         self.live_guard.invalidate()
         self.runtime_frames.clear()
+        self.runtime_motion_retry_after = None
+        self.runtime_motion_retry_active = False
         self.public_frames.clear()
         # Detach stale results while retaining handles to any running workers.
         self.runtime_busy = False
@@ -1838,14 +1844,26 @@ class HintAlphaApp(tk.Tk):
     def _schedule_runtime_read(self, now):
         not_before = self.__dict__.get('runtime_observation_not_before', float('-inf'))
         trial = self.__dict__.get('single_source_hand_trial')
-        interval = 0.3 if trial is not None and trial.get() else 0.4
+        trial_enabled = trial is not None and trial.get()
+        interval = 0.3 if trial_enabled else 0.4
+        retry_after = self.__dict__.get('runtime_motion_retry_after')
+        # One shorter wait after motion. The previous endpoint may supply
+        # geometry only; both identity reads must come from newer captures.
+        early = (trial_enabled and retry_after is not None and retry_after > not_before
+                 and now < self.last_runtime_started + interval
+                 and len(self.runtime_frames) == 3
+                 and self.live_guard.active and self.live_guard.last_result == retry_after
+                 and retry_after <= self.runtime_frames[0][1] < self.runtime_frames[1][1]
+                 < self.runtime_frames[2][1] == now)
+        if early:
+            interval = 0.2
         worker = self.runtime_worker_thread
         if (
             self.demo
             or self.runtime_busy
             or (worker is not None and worker.is_alive())
             or len(self.runtime_frames) < 3
-            or now - self.last_runtime_started < interval
+            or now < self.last_runtime_started + interval
             or self.evidence is None
             or any(sample[1] <= not_before for sample in self.runtime_frames)
         ):
@@ -1864,6 +1882,8 @@ class HintAlphaApp(tk.Tk):
         self.runtime_worker_thread = worker
         self.runtime_busy = True
         self.last_runtime_started = now
+        self.runtime_motion_retry_after = None
+        self.runtime_motion_retry_active = early
 
     @staticmethod
     def _format_shanten_hint(result):
@@ -1964,6 +1984,7 @@ class HintAlphaApp(tk.Tk):
             return
         previous_result = guard.last_result
         guard.last_result = captured
+        self.runtime_motion_retry_after = None
         if kind == "error":
             interrupt_runtime_observations()
             self.runtime_status.set(f"Runtime Vision暂不可用：{value}")
@@ -2014,6 +2035,11 @@ class HintAlphaApp(tk.Tk):
         self._update_snapshot_view(snapshot, result, source_label="runtime")
         runtime_promoted_for_hint = report.get("safe_for_hint") is True
         display_allowed = advisory.display_allowed
+        motion_retry = self.__dict__.get('runtime_motion_retry_active', False)
+        if (not display_allowed and not motion_retry and trial_var is not None and trial_var.get()
+                and report.get('geometry_untrusted') is True
+                and 'layout_not_stable_across_frames' in (report.get('geometry_issues') or ())):
+            self.runtime_motion_retry_after = captured
         self.blocked_detail.set(blocked_guidance(result.issues,
             geometry_untrusted=bool(report.get("geometry_untrusted")),
             promotion_blocked=result.allowed and not display_allowed))
@@ -2051,6 +2077,7 @@ class HintAlphaApp(tk.Tk):
                     "hand_source_trial": advisory.hand_source_trial,
                     "gold_source_trial": advisory.gold_source_trial,
                     "runtime_frames": report.get("frames", []),
+                    "motion_recovery": motion_retry,
                     "captured_monotonic": captured,
                     "runtime_elapsed_seconds": report.get("runtime_elapsed_seconds"),
                     "identity_rejections": {
@@ -2313,8 +2340,10 @@ class HintAlphaApp(tk.Tk):
 
     def _expire_runtime_advice(self):
         """Withdraw an old hint without destroying a still-fresh capture."""
+        self.runtime_motion_retry_after = None
         expired_capture = self.live_guard.last_result
         self.live_guard.last_result = None
+        self.runtime_motion_retry_after = None
         interrupt_runtime_observations()
         self.ui_hand_ok = False
         self.runtime_status.set('Runtime Vision：识别结果已过期，等待当前画面')
