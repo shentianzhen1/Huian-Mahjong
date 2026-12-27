@@ -710,6 +710,67 @@ def _hand_identity_gaps(rows):
     return dict(gaps)
 
 
+def _gap_strip(row, image, destination):
+    """Only write detected bottom-row tile faces, never a full screenshot."""
+    from PIL import Image, ImageDraw
+
+    tiles = row["snapshot"]["own_hand"]
+    components = (row.get("identity_observations") or {}).get("components") or ()
+    boxes = [item.get("pixel_bbox") for item in components
+             if item.get("region_candidate") in {"hand", "draw_visual"}]
+    if not 1 <= len(boxes) == len(tiles) <= 17:
+        return False
+    strip = Image.new("RGB", (96 * len(boxes), 120), "#17212c")
+    draw = ImageDraw.Draw(strip)
+    for index, (box, tile) in enumerate(zip(boxes, tiles)):
+        if not box or len(box) != 4:
+            return False
+        x, y, w, h = box
+        if not (0 <= x < x+w <= image.width and .65*image.height <= y < y+h <= image.height
+                and w <= .1*image.width and h <= .3*image.height):
+            return False
+        face = image.crop((x, y, x+w, y+h))
+        face.thumbnail((90, 112))
+        left = index * 96
+        strip.paste(face, (left + (96-face.width)//2, (120-face.height)//2))
+        if tile in (None, "", "UNKNOWN"):
+            draw.rectangle((left, 0, left+95, 119), outline="#ff5533", width=3)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    strip.save(destination, format="PNG")
+    return True
+
+
+def _record_gap(episodes, rows, image, output_path):
+    row = rows[-1]
+    if (row.get("diagnostics") or {}).get("primary_advice_blocker") != "hand_identity":
+        return
+    tiles = (row.get("snapshot") or {}).get("own_hand") or ()
+    slots = [i for i, tile in enumerate(tiles, 1) if tile in (None, "", "UNKNOWN")]
+    if not slots or not row.get("frames") or not row.get("source_seconds"):
+        return
+    frame, seconds = row["frames"][-1], row["source_seconds"][-1]
+    previous = episodes[-1] if episodes else None
+    if (previous and previous["last_window"] == len(rows)-1
+            and previous["tile_count"] == len(tiles)
+            and previous["end_seconds"] < seconds <= previous["end_seconds"] + 1):
+        previous.update(last_window=len(rows), end_frame=frame, end_seconds=seconds,
+                        peak_missing=max(previous["peak_missing"], len(slots)))
+        return
+    episode = dict(first_window=len(rows), last_window=len(rows), tile_count=len(tiles),
+                   start_frame=frame, end_frame=frame, start_seconds=seconds,
+                   end_seconds=seconds, first_missing_slots=slots, peak_missing=len(slots))
+    episodes.append(episode)
+    if output_path is None or len(episodes) > 12:
+        return
+    try:
+        dest = Path(output_path).with_suffix(f".hand-gap-{frame}.png")
+        if _gap_strip(row, image, dest):
+            episode["first_tile_strip"] = dest.name
+    except Exception as exc:
+        # Optional diagnostics must never suppress the replay report.
+        episode["strip_error"] = type(exc).__name__
+
+
 def run_video_test(
     path,
     *,
@@ -839,6 +900,7 @@ def run_video_test(
     previous_captured = None
     last_processed_frame = None
     candidate_windows = 0
+    gap_episodes = []
     runtime_rows = []
     public_rows = []
     previous_public = None
@@ -1068,6 +1130,7 @@ def run_video_test(
             runtime.pop('theoretical_discard_details', None)
 
         runtime["diagnostics"] = _window_diagnostics(runtime)
+        _record_gap(gap_episodes, runtime_rows, burst[-1][2], output_path)
         public_rows.append(public_row)
         timeline_started = time.perf_counter()
         new_timeline_events = timeline_accumulator.observe(runtime, public_row)
@@ -1100,6 +1163,7 @@ def run_video_test(
         raise ValueError("Selected range contains fewer than three sampled frames")
 
     result = summarize_video_test(runtime_rows, public_rows, source)
+    result["runtime"]["hand_identity_episodes"] = gap_episodes
     result["runtime"]["hand_identity_windows_by_missing_tiles"] = _hand_identity_gaps(runtime_rows)
     if reference_packet is not None:
         result["runtime"]["basic_without_hand_number_windows"] = sum(
