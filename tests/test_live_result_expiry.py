@@ -326,3 +326,60 @@ class LiveResultExpiryTests(TestCase):
         self.assertIsNone(app.runtime_motion_retry_after)
         app._schedule_runtime_read(12.2)
         worker.assert_not_called()
+
+    def submit_count_conflict(self, trial=True, end=7, captured=12., trusted=True):
+        app = self.app
+        app._gold_hand_number = None
+        app.single_source_hand_trial = Mock()
+        app.single_source_hand_trial.get.return_value = trial
+        report = runtime_report(gold='S8', frames=(end-2, end-1, end))
+        del report['components'][14:16]
+        report['concealed_tile_count'] = 14
+        if not trusted:
+            report['components'][0].update(tile_id='UNKNOWN', identity_reason='below_confidence_threshold')
+            report['all_concealed_tile_ids_trusted'] = False
+        self.now.return_value = captured + .05
+        app.runtime_result_queue.put(('ok', 'runtime-live', 0, captured, report))
+        app._consume_runtime_result()
+        self.assertIn('BLOCKED', app.hint_status.set.call_args.args[0])
+        return app.evidence.mark.call_args.args[1]
+
+    @patch('workspace.hint_alpha.app.threading.Thread')
+    def test_missing_index_does_not_delay_one_count_recheck(self, worker):
+        app = self.app
+        app.last_runtime_started = 12.
+        app.runtime_worker_thread = None
+        event = self.submit_count_conflict()
+        self.assertEqual(event['early_check_requested'], 'concealed_hand_count')
+        app.runtime_frames = deque([(7, 12., Mock()), (8, 12.1, Mock()), (9, 12.2, Mock())])
+        app.live_guard.observe(9, 12.2)
+        app._schedule_runtime_read(12.2)
+        worker.return_value.start.assert_called_once()
+        event = self.submit_count_conflict(end=9, captured=12.2)
+        self.assertTrue(event['motion_recovery'])
+        self.assertIsNone(event['early_check_requested'])
+        self.assertIsNone(app.runtime_motion_retry_after)
+
+    def test_untrusted_hand_does_not_request_count_recheck(self):
+        event = self.submit_count_conflict(trusted=False)
+        self.assertFalse(event['hand_trusted'])
+        self.assertIsNone(self.app.runtime_motion_retry_after)
+
+    def test_standard_mode_does_not_request_count_recheck(self):
+        self.submit_count_conflict(trial=False)
+        self.assertIsNone(self.app.runtime_motion_retry_after)
+
+    def test_recovered_hand_still_needs_normal_identity_confirmation(self):
+        app = self.app
+        self.submit_count_conflict()
+        app.runtime_motion_retry_active = True
+        for end, captured in ((9, 12.2), (12, 12.5)):
+            app.live_guard.observe(end, captured)
+            self.now.return_value = captured + .05
+            report = runtime_report(gold='S8', frames=(end-2, end-1, end))
+            app.runtime_result_queue.put(('ok', 'runtime-live', 0, captured, report))
+            app._consume_runtime_result()
+            event = app.evidence.mark.call_args.args[1]
+            self.assertFalse(event['safe_for_executor'])
+            self.assertEqual(event['display_allowed'], end == 12)
+            app.runtime_motion_retry_active = False

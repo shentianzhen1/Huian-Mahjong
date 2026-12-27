@@ -2036,10 +2036,23 @@ class HintAlphaApp(tk.Tk):
         runtime_promoted_for_hint = report.get("safe_for_hint") is True
         display_allowed = advisory.display_allowed
         motion_retry = self.__dict__.get('runtime_motion_retry_active', False)
-        if (not display_allowed and not motion_retry and trial_var is not None and trial_var.get()
-                and report.get('geometry_untrusted') is True
-                and 'layout_not_stable_across_frames' in (report.get('geometry_issues') or ())):
-            self.runtime_motion_retry_after = captured
+        retry_reason = None
+        if not display_allowed and not motion_retry and trial_var is not None and trial_var.get():
+            if report.get('geometry_untrusted') is True:
+                if 'layout_not_stable_across_frames' in (report.get('geometry_issues') or ()):
+                    retry_reason = 'layout'
+            elif snapshot.hand_trusted and 'concealed_hand_count_invalid' in result.issues:
+                # Use the replay priority order so a conflicting or unstable
+                # identity cannot request an early count check.
+                from .replay_smoke import _primary_advice_blocker
+                blocker = _primary_advice_blocker({
+                    'snapshot': {'hand_trusted': snapshot.hand_trusted},
+                    'hint': {'issues': result.issues, 'allowed': result.allowed},
+                })
+                if blocker == 'concealed_hand_count':
+                    retry_reason = blocker
+            if retry_reason:
+                self.runtime_motion_retry_after = captured
         self.blocked_detail.set(blocked_guidance(result.issues,
             geometry_untrusted=bool(report.get("geometry_untrusted")),
             promotion_blocked=result.allowed and not display_allowed))
@@ -2054,6 +2067,7 @@ class HintAlphaApp(tk.Tk):
             result.phase,
             result.shanten,
             display_allowed,
+            retry_reason, motion_retry,
             tuple((item.discard, item.shanten) for item in result.best_discards),
             snapshot.gold_tile,
             snapshot.own_hand,
@@ -2078,6 +2092,7 @@ class HintAlphaApp(tk.Tk):
                     "gold_source_trial": advisory.gold_source_trial,
                     "runtime_frames": report.get("frames", []),
                     "motion_recovery": motion_retry,
+                    "early_check_requested": retry_reason,
                     "captured_monotonic": captured,
                     "runtime_elapsed_seconds": report.get("runtime_elapsed_seconds"),
                     "identity_rejections": {
@@ -2343,7 +2358,6 @@ class HintAlphaApp(tk.Tk):
         self.runtime_motion_retry_after = None
         expired_capture = self.live_guard.last_result
         self.live_guard.last_result = None
-        self.runtime_motion_retry_after = None
         interrupt_runtime_observations()
         self.ui_hand_ok = False
         self.runtime_status.set('Runtime Vision：识别结果已过期，等待当前画面')
