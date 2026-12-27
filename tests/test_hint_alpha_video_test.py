@@ -450,6 +450,30 @@ class DirectVideoRunnerTests(unittest.TestCase):
             self.assertTrue(all(row["elapsed_ms"] >= 0 for row in saved["public_rows"]))
 
 
+class CountRecheckTests(unittest.TestCase):
+    def test_trusted_hand_with_count_conflict_requests_new_pixels_without_hand_index(self):
+        from workspace.hint_alpha.video_test import _count_recheck
+        row = dict(snapshot={'hand_trusted': True},
+                   diagnostics={'primary_advice_blocker': 'concealed_hand_count'})
+        self.assertTrue(_count_recheck(row))
+        for change in (dict(motion_recovery=True), dict(geometry_untrusted=True),
+                       dict(display_allowed=True), dict(snapshot={'hand_trusted': False}),
+                       dict(diagnostics={'primary_advice_blocker': 'hand_identity'}),
+                       dict(diagnostics={'primary_advice_blocker': 'gold'})):
+            with self.subTest(change=change):
+                self.assertFalse(_count_recheck({**row, **change}))
+
+    def test_recheck_rejects_changing_meld_count(self):
+        from workspace.hint_alpha.video_test import _recovery_burst
+        def detector(image, *, frame, session):
+            components = [SimpleNamespace(region_candidate='hand')] * 13
+            if frame > 1:
+                components.append(SimpleNamespace(region_candidate='meld'))
+            return SimpleNamespace(components=components, geometry_untrusted=False)
+        samples = [(i, i/20, None) for i in (1, 2, 3)]
+        self.assertIsNone(_recovery_burst(samples[:2], samples[-1], 0, detector, 'test', {}))
+
+
 class HandGapTests(unittest.TestCase):
     def row(self, frame, tiles=(None, 'P1')):
         return dict(frames=[frame], source_seconds=[frame/10],
