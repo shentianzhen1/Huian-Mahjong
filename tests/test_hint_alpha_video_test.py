@@ -57,6 +57,43 @@ class AutomaticVideoParameterTests(unittest.TestCase):
         self.assertAlmostEqual(automatic_sample_interval(medium), 0.3, places=6)
         self.assertAlmostEqual(automatic_sample_interval(long), 0.3, places=6)
 
+class CompletionCueTests(unittest.TestCase):
+    def test_pair_needs_both_controls_and_supported_geometry(self):
+        from workspace.hint_alpha.video_test import possible_action_pair
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest("optional Pillow")
+        im = Image.new("RGB", (560, 258), "#005060")
+        draw = ImageDraw.Draw(im)
+        draw.ellipse((383, 159, 417, 193), fill="#bd2521")
+        self.assertFalse(possible_action_pair(im))
+        draw.ellipse((438, 162, 464, 188), fill="#003733")
+        draw.rectangle((448, 169, 451, 181), fill="white")
+        self.assertTrue(possible_action_pair(im))
+        self.assertFalse(possible_action_pair(im.resize((560, 420))))
+        self.assertFalse(possible_action_pair(None))
+
+    def test_visible_controls_never_authorize_discard(self):
+        from workspace.hint_alpha.video_test import completion_message
+        self.assertIn('疑似', completion_message(True))
+        self.assertNotIn('疑似', completion_message(False))
+        self.assertIn('暂不建议弃牌', completion_message(True))
+
+    def test_only_displayed_completions_count(self):
+        rows = [dict(display_allowed=allowed, possible_action_pair=pair,
+                     frames=[i, i+1, i+2], source_seconds=[i, i+.2, i+.4],
+                     snapshot=dict(hand_trusted=False, own_hand=[], gold_trusted=False),
+                     hint=dict(phase=phase, best_discards=[], issues=[]))
+                for i, (allowed, pair, phase) in enumerate([
+                    (True, True, "POST_DRAW_COMPLETE"), (True, False, "POST_DRAW_COMPLETE"),
+                    (False, True, "POST_DRAW_COMPLETE"), (True, True, "PRE_DRAW")])]
+        stats = summarize_video_test(rows, [], {"width": 2796, "height": 1290})["runtime"]
+        self.assertEqual(stats["structure_complete_windows"], 2)
+        self.assertEqual(stats["complete_with_possible_action_pair"], 1)
+        self.assertEqual(stats["discard_windows"], 0)
+
+
 class VideoTestSummaryTests(unittest.TestCase):
     def test_summary_is_development_only_and_keeps_unknowns_explicit(self):
         runtime_rows = [
