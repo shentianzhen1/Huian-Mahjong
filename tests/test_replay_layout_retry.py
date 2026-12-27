@@ -127,3 +127,29 @@ class LayoutRetryTests(unittest.TestCase):
         self.assertEqual(rows[1][2], [])
         self.assertEqual(rows[3], (30, [16, 18], [28, 29]))
         self.assertEqual(rows[4], (40, [36, 38], [38, 39]))
+
+    def test_checkout_mismatch_stops_before_video_probe(self):
+        from workspace.hint_alpha import video_test
+        with patch.object(video_test, 'probe_video') as probe:
+            with self.assertRaisesRegex(ValueError, 'outside expected checkout'):
+                video_test.run_video_test('unused', dataset_root='.',
+                                          expected_code_root='wrong-checkout')
+            probe.assert_not_called()
+
+    def test_replay_module_fingerprints_without_local_paths(self):
+        from pathlib import Path
+        from workspace.hint_alpha import video_test
+        root = Path(video_test.__file__).resolve().parents[2]
+        hashes = video_test._replay_code_identity(root)
+        self.assertEqual(set(hashes), {'video_test', 'replay_smoke', 'runtime_pipeline'})
+        self.assertTrue(all(len(value) == 64 for value in hashes.values()))
+        with patch.object(video_test, '__file__', None):
+            self.assertIsNone(video_test._replay_code_identity()['video_test'])
+
+    def test_identity_gaps_count_final_hand_only(self):
+        from workspace.hint_alpha.video_test import _hand_identity_gaps
+        row = dict(diagnostics={'primary_advice_blocker': 'hand_identity', 'hand_unknown': 5},
+                   snapshot={'own_hand': ['P1', None, 'M3', 'S2']})
+        rows = [row, dict(row, snapshot=None), dict(row, diagnostics={}),
+                dict(row, snapshot={'own_hand': ['UNKNOWN', '', 'M3', 'S2']})]
+        self.assertEqual(_hand_identity_gaps(rows), {'1': 1, '2': 1, 'unavailable': 1})
