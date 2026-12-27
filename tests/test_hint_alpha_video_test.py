@@ -450,5 +450,56 @@ class DirectVideoRunnerTests(unittest.TestCase):
             self.assertTrue(all(row["elapsed_ms"] >= 0 for row in saved["public_rows"]))
 
 
+class HandGapTests(unittest.TestCase):
+    def row(self, frame, tiles=(None, 'P1')):
+        return dict(frames=[frame], source_seconds=[frame/10],
+                    diagnostics={'primary_advice_blocker': 'hand_identity'},
+                    snapshot={'own_hand': tiles}, identity_observations={'components': [
+                        dict(region_candidate='hand', pixel_bbox=[10+i*15, 75, 10, 20])
+                        for i in range(len(tiles))]})
+
+    def test_consecutive_gaps_track_peak_and_reset_on_break_or_count_change(self):
+        from workspace.hint_alpha.video_test import _record_gap
+        rows, episodes = [], []
+        for row in (self.row(1), self.row(4, (None, None)), self.row(5, (None,)),
+                    {}, self.row(7), self.row(25)):
+            rows.append(row)
+            _record_gap(episodes, rows, None, None)
+        self.assertEqual(len(episodes), 4)
+        self.assertEqual(episodes[0]['peak_missing'], 2)
+        self.assertEqual(episodes[0]['first_missing_slots'], [1])
+        self.assertEqual(episodes[0]['end_frame'], 4)
+
+    def test_strip_only_contains_tile_crops_and_marks_unknown(self):
+        from workspace.hint_alpha.video_test import _record_gap
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest('optional Pillow')
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'out.json'
+            image = Image.new('RGB', (200, 100), 'white')
+            episodes = []
+            _record_gap(episodes, [self.row(1)], image, path)
+            with Image.open(path.parent / episodes[0]['first_tile_strip']) as strip:
+                self.assertEqual(strip.size, (192, 120))
+                self.assertEqual(strip.getpixel((0, 0)), (255, 85, 51))
+                self.assertNotEqual(strip.getpixel((96, 0)), (255, 85, 51))
+            bad = self.row(2)
+            bad['identity_observations']['components'][0]['pixel_bbox'] = [0, 0, 200, 100]
+            _record_gap(episodes, [bad], image, path)
+            self.assertNotIn('first_tile_strip', episodes[-1])
+
+    def test_failed_write_is_nonfatal_and_attempts_are_capped(self):
+        from workspace.hint_alpha.video_test import _record_gap
+        episodes = []
+        with patch('workspace.hint_alpha.video_test._gap_strip', side_effect=OSError) as save:
+            for i in range(15):
+                _record_gap(episodes, [self.row(i)], None, 'test.json')
+            self.assertEqual(save.call_count, 12)
+        self.assertEqual(episodes[0]['strip_error'], 'OSError')
+        self.assertEqual(len(episodes), 15)
+
+
 if __name__ == "__main__":
     unittest.main()
