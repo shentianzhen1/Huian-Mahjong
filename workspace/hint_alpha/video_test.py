@@ -808,6 +808,27 @@ def action_pair_label(image):
         return None
 
 
+def control_area_clear(image):
+    """Require visible table felt where both controls were, not just a failed match."""
+    try:
+        from PIL import Image
+        if not isinstance(image, Image.Image):
+            return False
+        w, h = image.size
+        if w < 560 or abs(w / h - 2796 / 1290) > .04:
+            return False
+        for x in (400, 451):
+            box = (round((x-10)*w/560), round(165*h/258),
+                   round((x+10)*w/560), round(184*h/258))
+            crop = image.crop(box).convert("RGB").resize((10, 10), Image.Resampling.BOX)
+            pixels = crop.get_flattened_data() if hasattr(crop, "get_flattened_data") else crop.getdata()
+            if sum(g-r > 35 and b-r > 35 and g > 55 for r, g, b in pixels) < 90:
+                return False
+        return True
+    except (ImportError, OSError, AttributeError, TypeError, ValueError):
+        return False
+
+
 def completion_message(pair, label=None):
     if pair and label in ("自摸", "游金"):
         return f"牌型结构已完成，画面疑似显示「{label} / 过」。请核对游戏按钮，暂不建议弃牌。"
