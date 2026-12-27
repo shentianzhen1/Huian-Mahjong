@@ -1830,10 +1830,14 @@ class HintAlphaApp(tk.Tk):
                     report['prior_identity_captured'] = samples[-2][1]
             else:
                 report = read_identity()
-            from .video_test import possible_action_pair, action_pair_label
+            from .video_test import possible_action_pair, action_pair_label, control_area_clear
             report["possible_action_pair"] = possible_action_pair(images[-1])
             if report["possible_action_pair"]:
                 report["possible_action_label"] = action_pair_label(images[-1])
+            report["control_area_clear"] = (
+                not report["possible_action_pair"] and len(images) >= 2
+                and frame_ids[-2] < frame_ids[-1]
+                and all(control_area_clear(img) for img in images[-2:]))
             report["experimental_edge_seams"] = edge_seams
             report["stream_epoch"] = generation
             report["runtime_elapsed_seconds"] = time.monotonic() - started
@@ -1992,7 +1996,7 @@ class HintAlphaApp(tk.Tk):
         self._show_live_hint(self._pass_prefix + self._pass_text)
         self.pass_review_button.configure(state="disabled")
 
-    def _completion_review(self, snapshot, result, allowed, pair, label, message):
+    def _completion_review(self, snapshot, result, allowed, pair, label, message, *, clear):
         button = self.__dict__.get('pass_review_button')
         if button is None:
             return message
@@ -2007,6 +2011,10 @@ class HintAlphaApp(tk.Tk):
             self._clear_pass_review()
             if pair and label in ("自摸", "游金"):
                 self._pass_key = key
+            return message
+        if not clear:
+            self._pass_hand = self._pass_text = None
+            button.configure(state="disabled")
             return message
         # The controls disappeared on a later accepted sample of the same hand.
         # This alone is not evidence that the player chose to pass.
@@ -2140,7 +2148,8 @@ class HintAlphaApp(tk.Tk):
             advisory, experimental=experimental, action_pair=action_pair,
             action_label=action_label, promoted=runtime_promoted_for_hint)
         self._show_live_hint(self._completion_review(
-            snapshot, result, display_allowed, action_pair, action_label, message))
+            snapshot, result, display_allowed, action_pair, action_label, message,
+            clear=report.get("control_area_clear") is True))
 
         event_key = (
             result.status,
