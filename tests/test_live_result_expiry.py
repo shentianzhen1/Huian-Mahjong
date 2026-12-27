@@ -412,3 +412,43 @@ class LiveResultExpiryTests(TestCase):
 
     def test_unknown_draw_preserves_standard_cadence(self):
         self.assertIsNone(self.submit_draw_gap(trial=False)['early_check_requested'])
+
+    def prepare_pass_review(self):
+        app = self.app
+        app.pass_review_button = Mock()
+        app.manual_active = False
+        app.live_guard.last_result = 12.
+        app._clear_pass_review()
+        snap = SimpleNamespace(own_hand=('P1', 'P2', 'P3', 'S1', 'S1'),
+            hand_trusted=True, gold_trusted=True, gold_tile='E',
+            meld_trusted=(True, False), melds=(((), (), (), ()), ()))
+        result = SimpleNamespace(phase='POST_DRAW_COMPLETE')
+        def show(pair=False, label=None, allowed=True):
+            return app._completion_review(snap, result, allowed, pair, label, '向听提示：完成')
+        return snap, show
+
+    def test_pass_requires_manual_confirmation_and_same_hand(self):
+        snap, show = self.prepare_pass_review()
+        app = self.app
+        show()
+        self.assertIsNone(app._pass_hand)
+        show(True, '自摸')
+        self.assertIsNone(app._pass_hand)
+        self.assertEqual(show(), '向听提示：完成')
+        self.assertIsNone(app._pass_text)
+        app._review_after_pass()
+        self.assertIn('手动确认', show())
+        snap.own_hand = ('P1', 'P2', 'P3', 'S2', 'S2')
+        self.assertEqual(show(), '向听提示：完成')
+        self.assertIsNone(app._pass_hand)
+
+    def test_pair_reappearing_block_or_expiry_cancels_pass(self):
+        _, show = self.prepare_pass_review()
+        for reset in (lambda: show(True), lambda: show(allowed=False),
+                      lambda: self.app.live_guard.invalidate()):
+            self.app.live_guard.active = True
+            show(True, '游金')
+            show()
+            reset()
+            self.app._review_after_pass()
+            self.assertIsNone(self.app._pass_text)
