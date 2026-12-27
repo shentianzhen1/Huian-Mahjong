@@ -496,6 +496,7 @@ def summarize_video_test(runtime_rows, public_rows, source):
     discard_windows = 0
     complete_windows = 0
     possible_pair_windows = 0
+    possible_labels = Counter()
     for row in runtime_rows:
         snapshot = row.get("snapshot") or {}
         if snapshot.get("hand_trusted") and snapshot.get("own_hand"):
@@ -506,7 +507,9 @@ def summarize_video_test(runtime_rows, public_rows, source):
         hint = row.get("hint") or {}
         if row.get("display_allowed") is True and hint.get("phase") == "POST_DRAW_COMPLETE":
             complete_windows += 1
-            possible_pair_windows += int(row.get("possible_action_pair") is True)
+            if row.get("possible_action_pair") is True:
+                possible_pair_windows += 1
+                possible_labels[row.get("possible_action_label") or "UNKNOWN"] += 1
         if (
             row.get("display_allowed") is True
             and hint.get("phase") == "POST_DRAW"
@@ -556,6 +559,7 @@ def summarize_video_test(runtime_rows, public_rows, source):
             "discard_windows": discard_windows,
             "structure_complete_windows": complete_windows,
             "complete_with_possible_action_pair": possible_pair_windows,
+            "possible_action_labels": dict(possible_labels),
             "gold_tile_votes": dict(gold_counts.most_common()),
             **runtime_summary,
             "hand_rejections": summarize_hand_rejections(runtime_rows),
@@ -745,7 +749,7 @@ def possible_action_pair(image):
             box = (round(x*w/560), round(y*h/258),
                    round((x+side)*w/560), round((y+side)*h/258))
             crop = image.crop(box).convert("RGB").resize((side, side), Image.Resampling.BOX)
-            return list(crop.getdata())
+            return crop.get_flattened_data() if hasattr(crop, "get_flattened_data") else list(crop.getdata())
 
         left = patch(384, 160, 32)
         if sum(r > 120 and r-g > 65 and r-b > 55 for r, g, b in left) < 510:
@@ -758,10 +762,58 @@ def possible_action_pair(image):
         return False
 
 
-def completion_message(pair):
+def _glyph(image, box, shape):
+    from PIL import Image
+    w, h = image.size
+    x, y, x1, y1 = box
+    crop = image.crop((round(x*w/560), round(y*h/258), round(x1*w/560), round(y1*h/258)))
+    channel = crop.convert('RGB').getchannel('G' if x < 420 else 'R')
+    grid = channel.resize(shape, Image.Resampling.BOX)
+    return tuple(grid.resize((shape[0], 1), Image.Resampling.BOX).tobytes() +
+                 grid.resize((1, shape[1]), Image.Resampling.BOX).tobytes())
+
+
+def _similarity(a, b):
+    ma, mb = sum(a)/len(a), sum(b)/len(b)
+    da, db = [x-ma for x in a], [x-mb for x in b]
+    scale = (sum(x*x for x in da)*sum(y*y for y in db))**.5
+    return sum(x*y for x,y in zip(da,db))/scale if scale else 0.
+
+
+def _control_features(im):
+    return _glyph(im,(383,165,417,187),(12,8)),_glyph(im,(440,164,462,186),(8,8))
+
+
+# Axis averages from two labelled development frames (hand 2). The features
+# describe text strokes, not tile identities or legal moves.
+_ZIMO = (113,126,93,113,36,68,107,69,91,112,100,77,68,85,100,112,97,107,80,87)
+_YOUJIN = (86,83,89,105,108,37,45,66,119,111,79,80,70,92,87,110,95,85,78,54)
+_PASS = (17,64,32,41,66,79,22,13,26,43,67,57,40,33,52,14)
+
+
+def _classify_controls(left, right):
+    if _similarity(right, _PASS) < .86:
+        return None
+    zimo, youjin = _similarity(left, _ZIMO), _similarity(left, _YOUJIN)
+    if max(zimo, youjin) < .86 or abs(zimo - youjin) < .25:
+        return None
+    return "自摸" if zimo > youjin else "游金"
+
+
+def action_pair_label(image):
+    """Call only after the control shape/colour check, never infer a pass."""
+    try:
+        return _classify_controls(*_control_features(image))
+    except (ImportError, OSError, AttributeError, TypeError, ValueError):
+        return None
+
+
+def completion_message(pair, label=None):
+    if pair and label in ("自摸", "游金"):
+        return f"牌型结构已完成，画面疑似显示「{label} / 过」。请核对游戏按钮，暂不建议弃牌。"
     if pair:
         return "牌型结构已完成，疑似出现操作按钮。请核对自摸、游金或过，暂不建议弃牌。"
-    return "牌型结构已完成，能否胡牌请以游戏按钮为准。若已选择“过”，请等待新画面。"
+    return "牌型结构已完成，能否胡牌请以游戏按钮为准。若已选择“过”，请核对当前手牌。"
 
 
 def isolated_draw_gap(tiles, components):
@@ -1210,7 +1262,10 @@ def run_video_test(
         if (runtime.get("display_allowed") is True
                 and (runtime.get("hint") or {}).get("phase") == "POST_DRAW_COMPLETE"):
             runtime["possible_action_pair"] = possible_action_pair(burst[-1][2])
-            runtime["completion_message"] = completion_message(runtime["possible_action_pair"])
+            pair = runtime["possible_action_pair"]
+            label = action_pair_label(burst[-1][2]) if pair else None
+            runtime["possible_action_label"] = label
+            runtime["completion_message"] = completion_message(pair, label)
         runtime["diagnostics"] = _window_diagnostics(runtime)
         _record_gap(gap_episodes, runtime_rows, burst[-1][2], output_path)
         public_rows.append(public_row)
