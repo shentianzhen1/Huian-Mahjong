@@ -347,6 +347,11 @@ class HintAlphaApp(tk.Tk):
         ttk.Separator(health).pack(fill="x", pady=(0, 4))
         ttk.Label(health, textvariable=self.health_status, style="Muted.TLabel").pack(side="left")
         ttk.Button(health, text="浮窗提示", command=self.open_assistant).pack(side="right")
+        self.pass_review_button = ttk.Button(
+            health, text="已过，查看弃牌", command=self._review_after_pass, state="disabled")
+        self.pass_review_button.pack(side="right", padx=6)
+        self._clear_pass_review()
+        self.hint_status.trace_add("write", self._reset_nonlive_review)
         live_body = ttk.Panedwindow(realtime, orient="horizontal")
         live_body.pack(fill="both", expand=True)
 
@@ -1825,8 +1830,14 @@ class HintAlphaApp(tk.Tk):
                     report['prior_identity_captured'] = samples[-2][1]
             else:
                 report = read_identity()
-            from .video_test import possible_action_pair
+            from .video_test import possible_action_pair, action_pair_label, control_area_clear
             report["possible_action_pair"] = possible_action_pair(images[-1])
+            if report["possible_action_pair"]:
+                report["possible_action_label"] = action_pair_label(images[-1])
+            report["control_area_clear"] = (
+                not report["possible_action_pair"] and len(images) >= 2
+                and frame_ids[-2] < frame_ids[-1]
+                and all(control_area_clear(img) for img in images[-2:]))
             report["experimental_edge_seams"] = edge_seams
             report["stream_epoch"] = generation
             report["runtime_elapsed_seconds"] = time.monotonic() - started
@@ -1929,7 +1940,7 @@ class HintAlphaApp(tk.Tk):
         return "向听提示：状态暂不可解释；不输出建议"
 
     @staticmethod
-    def _format_runtime_advice(advisory, *, experimental, promoted, action_pair=False):
+    def _format_runtime_advice(advisory, *, experimental, promoted, action_pair=False, action_label=None):
         # Missing trusted inputs are an actual Vision abstention, even when
         # Runtime has not passed its formal promotion gate. Surface the cause.
         if not advisory.hint.allowed:
@@ -1946,8 +1957,73 @@ class HintAlphaApp(tk.Tk):
             prefix += "局号未读出 · 仅基础建议 "
         if getattr(advisory.hint, "phase", None) == "POST_DRAW_COMPLETE":
             from .video_test import completion_message
-            return prefix + "向听提示：" + completion_message(action_pair)
+            return prefix + "向听提示：" + completion_message(action_pair, action_label)
         return prefix + HintAlphaApp._format_shanten_hint(advisory.hint)
+
+    def _clear_pass_review(self, *_):
+        self._pass_key = self._pass_hand = self._pass_text = None
+        button = self.__dict__.get('pass_review_button')
+        if button is not None:
+            button.configure(state="disabled")
+
+    def _show_live_hint(self, message):
+        self._writing_live_hint = True
+        try:
+            self.hint_status.set(message)
+        finally:
+            self._writing_live_hint = False
+
+    def _reset_nonlive_review(self, *_):
+        if not self.__dict__.get('_writing_live_hint'):
+            self._clear_pass_review()
+
+    def _review_after_pass(self):
+        # Explicit user confirmation, never an action on the game window.
+        hand = self.__dict__.get('_pass_hand')
+        guard = self.live_guard
+        now = time.monotonic()
+        if (not hand or not guard.active or guard.last_result is None or guard.stale(now)
+                or self._pass_key[0] != guard.generation):
+            self._clear_pass_review()
+            return
+        from .current_snapshot_advisor import _structural_best_discards
+        tiles, gold, meld_count = hand
+        choices = _structural_best_discards(tiles, gold_tile=gold, open_melds=meld_count)
+        if not choices or guard.stale(time.monotonic()):
+            return
+        names = "、".join(self._tile_label(item.discard) for item in choices)
+        self._pass_text = f"已手动确认过牌 · 仅按牌型计算，{choices[0].shanten}向听候选：{names}"
+        self._show_live_hint(self._pass_prefix + self._pass_text)
+        self.pass_review_button.configure(state="disabled")
+
+    def _completion_review(self, snapshot, result, allowed, pair, label, message, *, clear):
+        button = self.__dict__.get('pass_review_button')
+        if button is None:
+            return message
+        if not (allowed and result.phase == "POST_DRAW_COMPLETE" and snapshot.hand_trusted
+                and snapshot.gold_trusted and snapshot.gold_tile and snapshot.meld_trusted[0]
+                and not self.manual_active):
+            self._clear_pass_review()
+            return message
+        hand = (tuple(snapshot.own_hand), snapshot.gold_tile, len(snapshot.melds[0]))
+        key = (self.live_guard.generation, hand, snapshot.melds)
+        if pair or key != self._pass_key:
+            self._clear_pass_review()
+            if pair and label in ("自摸", "游金"):
+                self._pass_key = key
+            return message
+        if not clear:
+            self._pass_hand = self._pass_text = None
+            button.configure(state="disabled")
+            return message
+        # The controls disappeared on a later accepted sample of the same hand.
+        # This alone is not evidence that the player chose to pass.
+        self._pass_hand = hand
+        self._pass_prefix = message.partition("向听提示：")[0]
+        if self._pass_text:
+            return self._pass_prefix + self._pass_text
+        button.configure(state="normal")
+        return message
 
     def _consume_runtime_result(self):
         try:
@@ -2067,17 +2143,20 @@ class HintAlphaApp(tk.Tk):
         self.hint_latency.set(capture_to_hint_text(captured, time.monotonic(), displayed=display_allowed))
         action_pair = (display_allowed and result.phase == "POST_DRAW_COMPLETE"
                        and report.get("possible_action_pair") is True)
-        self.hint_status.set(self._format_runtime_advice(
+        action_label = report.get("possible_action_label") if action_pair else None
+        message = self._format_runtime_advice(
             advisory, experimental=experimental, action_pair=action_pair,
-            promoted=runtime_promoted_for_hint,
-        ))
+            action_label=action_label, promoted=runtime_promoted_for_hint)
+        self._show_live_hint(self._completion_review(
+            snapshot, result, display_allowed, action_pair, action_label, message,
+            clear=report.get("control_area_clear") is True))
 
         event_key = (
             result.status,
             result.phase,
             result.shanten,
             display_allowed,
-            retry_reason, motion_retry, action_pair,
+            retry_reason, motion_retry, action_pair, action_label,
             tuple((item.discard, item.shanten) for item in result.best_discards),
             snapshot.gold_tile,
             snapshot.own_hand,
@@ -2104,6 +2183,7 @@ class HintAlphaApp(tk.Tk):
                     "motion_recovery": motion_retry,
                     "early_check_requested": retry_reason,
                     "possible_completion_action_pair": action_pair,
+                    "possible_action_label": action_label,
                     "captured_monotonic": captured,
                     "runtime_elapsed_seconds": report.get("runtime_elapsed_seconds"),
                     "identity_rejections": {
