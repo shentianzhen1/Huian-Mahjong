@@ -677,6 +677,39 @@ def _retry_layout(burst, nearby, session, detector, cache, close=()):
     return burst
 
 
+def _replay_code_identity(expected_root=None):
+    """Optionally pin local comparisons to a checkout before decoding video."""
+    from hashlib import sha256 as digest
+
+    root = Path(expected_root).resolve() if expected_root is not None else None
+    hashes = {}
+    for name in ("video_test", "replay_smoke", "runtime_pipeline"):
+        module = sys.modules[f"{__package__}.{name}"]
+        try:
+            path = Path(module.__file__).resolve()
+            if root is not None and path != (root / "workspace" / "hint_alpha" / f"{name}.py").resolve():
+                raise ValueError(f"Replay module outside expected checkout: {name}")
+            hashes[name] = digest(path.read_bytes()).hexdigest()
+        except (OSError, TypeError, AttributeError):
+            if root is not None:
+                raise ValueError(f"Cannot verify replay module: {name}") from None
+            # A packaged Windows build need not ship Python source.
+            hashes[name] = None
+    return hashes
+
+
+def _hand_identity_gaps(rows):
+    """Count unresolved slots after trial confirmation, separately from raw rejects."""
+    gaps = Counter()
+    for row in rows:
+        if (row.get("diagnostics") or {}).get("primary_advice_blocker") != "hand_identity":
+            continue
+        tiles = (row.get("snapshot") or {}).get("own_hand") or ()
+        missing = sum(tile in (None, "", "UNKNOWN") for tile in tiles)
+        gaps[str(missing) if tiles else "unavailable"] += 1
+    return dict(gaps)
+
+
 def run_video_test(
     path,
     *,
@@ -692,6 +725,7 @@ def run_video_test(
     reference_packet=None,
     manual_gold_by_hand=None,
     retry_layout=True,
+    expected_code_root=None,
 ):
     """Run original video pixels through Runtime Vision and PublicState OCR."""
     manual_gold_by_hand = dict(manual_gold_by_hand or {})
@@ -704,7 +738,9 @@ def run_video_test(
             raise ValueError("Manual replay gold requires trial references and valid hand/tile pairs")
     run_started = time.perf_counter()
     path = Path(path)
+    code_identity = _replay_code_identity(expected_code_root)
     source = probe_video(path)
+    source["replay_module_sha256"] = code_identity
     if sample_interval_seconds is None:
         sample_interval_seconds = automatic_sample_interval(
             source, reference_trial=reference_packet is not None,
@@ -1064,6 +1100,7 @@ def run_video_test(
         raise ValueError("Selected range contains fewer than three sampled frames")
 
     result = summarize_video_test(runtime_rows, public_rows, source)
+    result["runtime"]["hand_identity_windows_by_missing_tiles"] = _hand_identity_gaps(runtime_rows)
     if reference_packet is not None:
         result["runtime"]["basic_without_hand_number_windows"] = sum(
             row.get("basic_without_hand_number", False) for row in runtime_rows
