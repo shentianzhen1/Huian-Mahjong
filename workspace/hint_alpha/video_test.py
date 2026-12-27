@@ -494,6 +494,8 @@ def summarize_video_test(runtime_rows, public_rows, source):
     trusted_hand_windows = 0
     trusted_gold_windows = 0
     discard_windows = 0
+    complete_windows = 0
+    possible_pair_windows = 0
     for row in runtime_rows:
         snapshot = row.get("snapshot") or {}
         if snapshot.get("hand_trusted") and snapshot.get("own_hand"):
@@ -502,6 +504,9 @@ def summarize_video_test(runtime_rows, public_rows, source):
             trusted_gold_windows += 1
             gold_counts[snapshot["gold_tile"]] += 1
         hint = row.get("hint") or {}
+        if row.get("display_allowed") is True and hint.get("phase") == "POST_DRAW_COMPLETE":
+            complete_windows += 1
+            possible_pair_windows += int(row.get("possible_action_pair") is True)
         if (
             row.get("display_allowed") is True
             and hint.get("phase") == "POST_DRAW"
@@ -549,6 +554,8 @@ def summarize_video_test(runtime_rows, public_rows, source):
             "trusted_hand_windows": trusted_hand_windows,
             "trusted_gold_windows": trusted_gold_windows,
             "discard_windows": discard_windows,
+            "structure_complete_windows": complete_windows,
+            "complete_with_possible_action_pair": possible_pair_windows,
             "gold_tile_votes": dict(gold_counts.most_common()),
             **runtime_summary,
             "hand_rejections": summarize_hand_rejections(runtime_rows),
@@ -719,6 +726,42 @@ def _hand_identity_gaps(rows):
         missing = sum(tile in (None, "", "UNKNOWN") for tile in tiles)
         gaps[str(missing) if tiles else "unavailable"] += 1
     return dict(gaps)
+
+
+def possible_action_pair(image):
+    """Visual cue only: red control beside dark teal text control on 2796:1290 UI.
+
+    Never identifies the action, its legality, or the absence of an action.
+    """
+    try:
+        from PIL import Image
+        if not isinstance(image, Image.Image):
+            return False
+        w, h = image.size
+        if w < 560 or abs(w / h - 2796 / 1290) > .04:
+            return False
+
+        def patch(x, y, side):
+            box = (round(x*w/560), round(y*h/258),
+                   round((x+side)*w/560), round((y+side)*h/258))
+            crop = image.crop(box).convert("RGB").resize((side, side), Image.Resampling.BOX)
+            return list(crop.getdata())
+
+        left = patch(384, 160, 32)
+        if sum(r > 120 and r-g > 65 and r-b > 55 for r, g, b in left) < 510:
+            return False
+        right = patch(438, 162, 26)
+        letters = sum(min(rgb) > 140 for rgb in right)
+        return (12 <= letters <= 120
+                and sum(max(r, g, b) < 85 and g-r >= 20 for r, g, b in right) >= 225)
+    except (ImportError, OSError, AttributeError, TypeError, ValueError):
+        return False
+
+
+def completion_message(pair):
+    if pair:
+        return "牌型结构已完成，疑似出现操作按钮。请核对自摸、游金或过，暂不建议弃牌。"
+    return "牌型结构已完成，能否胡牌请以游戏按钮为准。若已选择“过”，请等待新画面。"
 
 
 def isolated_draw_gap(tiles, components):
@@ -1164,6 +1207,10 @@ def run_video_test(
             }
             runtime.pop('theoretical_discard_details', None)
 
+        if (runtime.get("display_allowed") is True
+                and (runtime.get("hint") or {}).get("phase") == "POST_DRAW_COMPLETE"):
+            runtime["possible_action_pair"] = possible_action_pair(burst[-1][2])
+            runtime["completion_message"] = completion_message(runtime["possible_action_pair"])
         runtime["diagnostics"] = _window_diagnostics(runtime)
         _record_gap(gap_episodes, runtime_rows, burst[-1][2], output_path)
         public_rows.append(public_row)
