@@ -81,9 +81,12 @@ class CompletionCueTests(unittest.TestCase):
         except ImportError:
             self.skipTest("optional Pillow")
         im = Image.new("RGB", (560, 258), "#005060")
+        from workspace.hint_alpha.video_test import control_area_clear
+        self.assertTrue(control_area_clear(im))
         draw = ImageDraw.Draw(im)
         draw.ellipse((383, 159, 417, 193), fill="#bd2521")
         self.assertFalse(possible_action_pair(im))
+        self.assertFalse(control_area_clear(im))
         draw.ellipse((438, 162, 464, 188), fill="#003733")
         draw.rectangle((448, 169, 451, 181), fill="white")
         self.assertTrue(possible_action_pair(im))
