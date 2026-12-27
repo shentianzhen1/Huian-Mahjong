@@ -259,3 +259,70 @@ class LiveResultExpiryTests(TestCase):
         self.assertIsNone(stale['public_state'])
         self.assertEqual(stale['public_state_source'], ocr_source)
 
+    def motion_result(self, captured=12., end=7):
+        report = runtime_report(frames=(end-2, end-1, end))
+        report.update(geometry_untrusted=True, components=[],
+                      geometry_issues=['layout_not_stable_across_frames'])
+        self.app.runtime_result_queue.put(('ok', 'runtime-live', 0, captured, report))
+        self.app._consume_runtime_result()
+        self.assertIn('BLOCKED', self.app.hint_status.set.call_args.args[0])
+
+    def prepare_motion(self, trial=True):
+        app = self.app
+        app.single_source_hand_trial = Mock()
+        app.single_source_hand_trial.get.return_value = trial
+        app.runtime_worker_thread = None
+        app.last_runtime_started = 12.
+        self.motion_result()
+        app.runtime_frames = deque([(7, 12., Mock()), (8, 12.1, Mock()), (9, 12.2, Mock())])
+        app.live_guard.observe(9, 12.2)
+        return app
+
+    @patch('workspace.hint_alpha.app.threading.Thread')
+    def test_motion_rechecks_once_then_waits_normal_interval(self, worker):
+        app = self.prepare_motion()
+        app._schedule_runtime_read(12.2)
+        worker.return_value.start.assert_called_once()
+        self.assertTrue(app.runtime_motion_retry_active)
+        self.now.return_value = 12.25
+        self.motion_result(12.2, 9)
+        self.assertIsNone(app.runtime_motion_retry_after)
+        worker.return_value.is_alive.return_value = False
+        app._schedule_runtime_read(12.4)
+        worker.return_value.start.assert_called_once()
+        app._schedule_runtime_read(12.5)
+        self.assertEqual(worker.return_value.start.call_count, 2)
+        self.assertFalse(app.runtime_motion_retry_active)
+
+    @patch('workspace.hint_alpha.app.threading.Thread')
+    def test_motion_respects_busy_fresh_frames_and_boundary(self, worker):
+        app = self.prepare_motion()
+        self.assertEqual(app.runtime_motion_retry_after, 12.)
+        app.runtime_busy = True
+        app._schedule_runtime_read(12.2)
+        app.runtime_busy = False
+        app.runtime_worker_thread = Mock()
+        app._schedule_runtime_read(12.2)
+        app.runtime_worker_thread = None
+        app.runtime_frames[1] = (8, 12., Mock())
+        app._schedule_runtime_read(12.2)
+        app.runtime_frames[1] = (8, 12.1, Mock())
+        app.runtime_observation_not_before = 12.
+        app._schedule_runtime_read(12.2)
+        worker.assert_not_called()
+
+    @patch('workspace.hint_alpha.app.threading.Thread')
+    def test_motion_outside_trial_keeps_default_interval(self, worker):
+        app = self.prepare_motion(False)
+        app._schedule_runtime_read(12.3)
+        worker.assert_not_called()
+        app._schedule_runtime_read(12.4)
+        worker.return_value.start.assert_called_once()
+
+    @patch('workspace.hint_alpha.app.threading.Thread')
+    def test_expiry_cancels_motion_retry(self, worker):
+        app = self.prepare_motion()
+        app._expire_runtime_advice()
+        self.assertIsNone(app.runtime_motion_retry_after)
+        app._schedule_runtime_read(12.2)
+        worker.assert_not_called()
