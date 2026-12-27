@@ -136,13 +136,25 @@ def visible_in_parent(widget):
     assert 0 <= widget.winfo_y() <= parent.winfo_height() - widget.winfo_height(), str(widget)
 
 window.deiconify()
+window.update()
+# The hosted Windows desktop can be smaller than the wide layout.
+# Allow a partially off-screen window to exercise both client sizes.
+window.maxsize(max(1400, window.maxsize()[0]), max(900, window.maxsize()[1]))
 original_hint = window.hint_status.get()
 for size in ('960x600', '1320x820'):
     window.geometry(size)
     window.notebook.select(window.realtime_tab)
     window.hint_status.set('向听提示：可考虑 ' + ' '.join('M%d(向听2)' % n for n in range(1, 9)))
     window.update()
-    assert window.winfo_width() == int(size.split('x')[0])
+    requested = tuple(map(int, size.split('x')))
+    for _ in range(20):
+        if (window.winfo_width(), window.winfo_height()) == requested:
+            break
+        window.after(25)
+        window.update()
+    print('Layout', size, window.winfo_geometry(), 'desktop',
+          window.winfo_screenwidth(), window.winfo_screenheight(), flush=True)
+    assert (window.winfo_width(), window.winfo_height()) == requested, window.winfo_geometry()
     assert window.live_options.winfo_ismapped()
     for control in window.selector.master.winfo_children() + window.live_options.winfo_children():
         visible_in_parent(control)
