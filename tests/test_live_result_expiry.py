@@ -383,3 +383,32 @@ class LiveResultExpiryTests(TestCase):
             self.assertFalse(event['safe_for_executor'])
             self.assertEqual(event['display_allowed'], end == 12)
             app.runtime_motion_retry_active = False
+
+    def submit_draw_gap(self, trial=True, retry=False):
+        app = self.app
+        app._gold_hand_number = None
+        app.single_source_hand_trial = Mock()
+        app.single_source_hand_trial.get.return_value = trial
+        app.runtime_motion_retry_active = retry
+        report = runtime_report(gold='S8', frames=(5, 6, 7))
+        draw = dict(report['components'][15], region_candidate='draw_visual',
+                    tile_id='UNKNOWN', identity_reason='below_confidence_threshold')
+        report['components'].insert(16, draw)
+        report.update(concealed_tile_count=17, all_concealed_tile_ids_trusted=False)
+        app.runtime_result_queue.put(('ok', 'runtime-live', 0, 12., report))
+        app._consume_runtime_result()
+        self.assertIn('BLOCKED', app.hint_status.set.call_args.args[0])
+        return app.evidence.mark.call_args.args[1]
+
+    def test_unknown_draw_requests_fresh_pixels_without_guessing(self):
+        event = self.submit_draw_gap()
+        self.assertEqual(event['early_check_requested'], 'draw_identity')
+        self.assertIsNone(event['hand'][-1])
+        self.assertFalse(event['display_allowed'])
+        self.assertEqual(self.app.runtime_motion_retry_after, 12.)
+
+    def test_unknown_draw_cannot_chain_rechecks(self):
+        self.assertIsNone(self.submit_draw_gap(retry=True)['early_check_requested'])
+
+    def test_unknown_draw_preserves_standard_cadence(self):
+        self.assertIsNone(self.submit_draw_gap(trial=False)['early_check_requested'])

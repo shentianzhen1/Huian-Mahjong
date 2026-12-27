@@ -482,6 +482,31 @@ class HandGapTests(unittest.TestCase):
                         dict(region_candidate='hand', pixel_bbox=[10+i*15, 75, 10, 20])
                         for i in range(len(tiles))]})
 
+    def test_draw_gap_requires_one_separate_last_slot(self):
+        from workspace.hint_alpha.video_test import isolated_draw_gap
+        tiles = ['P1', 'P2', 'P3', 'P4', None]
+        components = [{'region_candidate': 'hand'}] * 4 + [{'region_candidate': 'draw_visual'}]
+        self.assertTrue(isolated_draw_gap(tiles, components))
+        self.assertFalse(isolated_draw_gap(tiles, components[:-1]))
+        self.assertFalse(isolated_draw_gap(tiles, list(reversed(components))))
+        self.assertFalse(isolated_draw_gap([None] + tiles[1:], components))
+        self.assertFalse(isolated_draw_gap(tiles[:-1] + ['P5'], components))
+
+    def test_followup_draw_crops_share_the_original_budget(self):
+        from workspace.hint_alpha.video_test import _record_gap
+        episodes, rows = [], []
+        with patch('workspace.hint_alpha.video_test._gap_strip', return_value=True) as save:
+            for start in range(0, 200, 20):
+                for f in range(start, start+5):
+                    row = self.row(f, ('P1', 'P2', 'P3', 'P4', None))
+                    row['identity_observations']['components'][-1]['region_candidate'] = 'draw_visual'
+                    rows.append(row)
+                    _record_gap(episodes, rows, None, 'report.json')
+        self.assertEqual(len(episodes), 10)
+        self.assertEqual(save.call_count, 12)
+        self.assertEqual([x['frame'] for x in episodes[0]['draw_followups']], [1, 2])
+        self.assertNotIn('tile_strip', episodes[-1]['draw_followups'][0])
+
     def test_consecutive_gaps_track_peak_and_reset_on_break_or_count_change(self):
         from workspace.hint_alpha.video_test import _record_gap
         rows, episodes = [], []

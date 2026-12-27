@@ -721,6 +721,17 @@ def _hand_identity_gaps(rows):
     return dict(gaps)
 
 
+def isolated_draw_gap(tiles, components):
+    """Only the separate draw is unresolved. Never infer a flower or tile ID."""
+    if not tiles or len(tiles) not in (5, 8, 11, 14, 17):
+        return False
+    regions = [c.get("region_candidate") for c in components or ()
+               if c.get("region_candidate") in ("hand", "draw_visual")]
+    missing = (None, "", "UNKNOWN")
+    return (regions == ["hand"] * (len(tiles) - 1) + ["draw_visual"]
+            and tiles[-1] in missing and all(t not in missing for t in tiles[:-1]))
+
+
 def _gap_strip(row, image, destination):
     """Only write detected bottom-row tile faces, never a full screenshot."""
     from PIL import Image, ImageDraw
@@ -766,17 +777,26 @@ def _record_gap(episodes, rows, image, output_path):
             and previous["end_seconds"] < seconds <= previous["end_seconds"] + 1):
         previous.update(last_window=len(rows), end_frame=frame, end_seconds=seconds,
                         peak_missing=max(previous["peak_missing"], len(slots)))
-        return
-    episode = dict(first_window=len(rows), last_window=len(rows), tile_count=len(tiles),
-                   start_frame=frame, end_frame=frame, start_seconds=seconds,
-                   end_seconds=seconds, first_missing_slots=slots, peak_missing=len(slots))
-    episodes.append(episode)
-    if output_path is None or len(episodes) > 12:
+        if (len(previous.get("draw_followups", ())) >= 2 or not isolated_draw_gap(
+                tiles, (row.get("identity_observations") or {}).get("components"))):
+            return
+        episode = dict(frame=frame, seconds=seconds)
+        previous.setdefault("draw_followups", []).append(episode)
+        key = "tile_strip"
+    else:
+        episode = dict(first_window=len(rows), last_window=len(rows), tile_count=len(tiles),
+                       start_frame=frame, end_frame=frame, start_seconds=seconds,
+                       end_seconds=seconds, first_missing_slots=slots, peak_missing=len(slots))
+        episodes.append(episode)
+        key = "first_tile_strip"
+    # Include unsuccessful writes in the same fixed per-video budget.
+    if output_path is None or len(episodes) > 12 or sum(
+            1 + len(item.get("draw_followups", ())) for item in episodes) > 12:
         return
     try:
         dest = Path(output_path).with_suffix(f".hand-gap-{frame}.png")
         if _gap_strip(row, image, dest):
-            episode["first_tile_strip"] = dest.name
+            episode[key] = dest.name
     except Exception as exc:
         # Optional diagnostics must never suppress the replay report.
         episode["strip_error"] = type(exc).__name__
