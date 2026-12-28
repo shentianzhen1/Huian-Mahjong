@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict
+from copy import deepcopy
+from threading import Lock
 from functools import lru_cache
 import json
 import math
@@ -331,7 +333,28 @@ def _classify_runtime_component(
     return item
 
 
+class BurstGoldCache:
+    """One live worker's immutable frames and fixed classifier resources only."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._items = {}
+
+    def classify(self, component, image, all_boxes, options):
+        # Keep the source alive for the duration of the burst. Even repeated
+        # frame numbers cannot cause a different image to reuse its evidence.
+        key = (id(image), component, tuple(all_boxes), id(options["classifier"]),
+               options["confidence_threshold"])
+        with self._lock:
+            if key not in self._items:
+                result = _classify_runtime_component(component, image, all_boxes=all_boxes, **options)
+                self._items[key] = (image, result)
+            return deepcopy(self._items[key][1])
+
+
 def _classify_gold_component(component, image, *, all_boxes, gold_cache=None, **options):
+    if isinstance(gold_cache, BurstGoldCache):
+        return gold_cache.classify(component, image, all_boxes, options)
     if gold_cache is None:
         return _classify_runtime_component(component, image, all_boxes=all_boxes, **options)
 
@@ -491,7 +514,11 @@ def read_stable_frames(
     Optional caches belong to a single replay with immutable source frame IDs
     and fixed classifier resources and threshold.
     """
-    images = [image.convert("RGB") for image in images]
+    # The live worker has already copied the capture. Both identity reads
+    # only inspect these pixels; crops and non-RGB conversions remain private.
+    live = isinstance(gold_cache, BurstGoldCache)
+    images = [image if live and isinstance(image, Image.Image) and image.mode == "RGB"
+              else image.convert("RGB") for image in images]
     if not 3 <= len(images) <= 5:
         raise ValueError("Runtime stability fusion requires 3 to 5 frames")
     frame_ids = list(frame_ids) if frame_ids is not None else list(range(len(images)))
