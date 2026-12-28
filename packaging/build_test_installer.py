@@ -58,6 +58,56 @@ def installed_dependencies(python, expected):
     ))
 
 
+def bundle_ocr():
+    """Extract pinned upstream files in CI; installation itself stays offline."""
+    import os
+    import urllib.request
+
+    version = '5.5.0.20241111'
+    url = 'https://github.com/tesseract-ocr/tesseract/releases/download/5.5.0/tesseract-ocr-w64-setup-' + version + '.exe'
+    # SHA-256 from microsoft/winget-pkgs, tesseract-ocr.tesseract 5.5.0.20241111.
+    digest = 'f3fc4236425b690c8be756f35793f77394ee004be0a6460a440c754d892f68bc'
+    archive = BUILD / 'tesseract-setup.exe'
+    with urllib.request.urlopen(url, timeout=120) as src, archive.open('wb') as dst:
+        shutil.copyfileobj(src, dst)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+        raise SystemExit('Tesseract archive checksum mismatch')
+    staging = BUILD / 'tesseract-extracted'
+    subprocess.run(['7z', 'x', '-y', '-o' + str(staging), str(archive)], check=True)
+    engine, = staging.rglob('tesseract.exe')
+    model, = staging.rglob('eng.traineddata')
+    folder = RUNTIME / 'ocr'
+    (folder / 'tessdata').mkdir(parents=True)
+    for path in [engine, *engine.parent.glob('*.dll')]:
+        shutil.copy2(path, folder / path.name)
+    shutil.copy2(model, folder / 'tessdata' / model.name)
+    shutil.copy2(ROOT / 'packaging/tesseract-LICENSE.txt', folder / 'LICENSE.txt')
+    for path in staging.rglob('*'):
+        if path.is_file() and path.name.lower().startswith(('copying', 'license', 'notice', 'authors')):
+            dst = folder / 'notices' / path.relative_to(staging)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, dst)
+    (folder / 'SOURCE.txt').write_text(url + '\nSHA256 ' + digest + '\n', encoding='ascii')
+    # Run the actual application backend from the staged embedded Python.
+    probe = """
+import cv2, numpy as np
+from pathlib import Path
+from workspace.vision.tiles_v0_1.public_state_scores import TesseractCLIBackend
+backend = TesseractCLIBackend(whitelist='0123456789/')
+assert Path(backend.command).resolve() == (Path.cwd() / 'ocr/tesseract.exe').resolve()
+image = np.full((110, 340), 255, dtype=np.uint8)
+cv2.putText(image, '12345', (16, 83), cv2.FONT_HERSHEY_SIMPLEX, 2.5, 0, 5, cv2.LINE_AA)
+text = backend(image)
+if text != '12345':
+    raise RuntimeError('Bundled OCR digits failed: ' + repr(text))
+print('BUNDLED_OCR_OK', text)
+"""
+    subprocess.run([str(RUNTIME / 'python.exe'), '-I', '-B', '-c', probe], cwd=RUNTIME,
+                   env={**os.environ, 'PATH': '', 'TESSDATA_PREFIX': 'unavailable'},
+                   check=True, timeout=90)
+    return dict(version=version, source_sha256=digest, languages=['eng'], offline=True)
+
+
 def main():
     if sys.version_info[:3] != (3, 14, 7):
         raise SystemExit('Windows test installer requires the pinned Python 3.14.7 runtime.')
@@ -151,7 +201,7 @@ def main():
             + '\nif errorlevel 1 pause\n', encoding='utf-8')
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     exe = DIST / f'HuianMahjong_Test_{PROJECT_VERSION}_{BUILD_ID}_{commit[:8]}_Setup.exe'
-    manifest = {'installer_filename': exe.name, 'reference_pack_version': reference_version, 'reference_pack_count': reference_count,
+    manifest = {'bundled_ocr': bundle_ocr(), 'installer_filename': exe.name, 'reference_pack_version': reference_version, 'reference_pack_count': reference_count,
                 'project_version': PROJECT_VERSION, 'build': BUILD_ID, 'commit': commit,
                 'main_head_at_build': subprocess.check_output(
                     ['git', 'rev-parse', '--verify', 'refs/remotes/origin/main'],
@@ -174,7 +224,7 @@ def main():
         '新增人工录牌向听与候选弃牌、实验实时识别向听。低置信/黑屏/断流/过期时停用。\n'
         '启动后可点人工录牌。实时识别未正式晋级，界面标为实验；识别不足时BLOCKED。\n'
         '完整V0.10合法动作建议尚未接入。Executor关闭。\n'
-        'PublicState OCR需另有Tesseract；缺失时明确显示不可用，采集仍可运行。\n'
+        '已内置 Tesseract 数字识别，局号、比分和余牌无需另装 OCR。\n'
         '升级使用固定current目录及同一个桌面入口；请先关闭旧程序。\n'
         '证据保存在current旁的data/hint_alpha，旧版本数据在data/legacy。\n'
         'CHECK_HINT_ALPHA.bat可自检。请保留data；新版本自检失败时保留旧版。\n', encoding='utf-8')
