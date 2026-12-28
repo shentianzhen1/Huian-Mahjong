@@ -93,6 +93,20 @@ class CompletionCueTests(unittest.TestCase):
         self.assertFalse(possible_action_pair(im.resize((560, 420))))
         self.assertFalse(possible_action_pair(None))
 
+    def test_central_animation_with_clear_button_area(self):
+        from workspace.hint_alpha.video_test import central_action_overlay, control_area_clear
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest("optional Pillow")
+        im = Image.new("RGB", (560, 258), "#005060")
+        draw = ImageDraw.Draw(im)
+        draw.rectangle((270, 160, 280, 171), fill="#ffc320")
+        self.assertFalse(central_action_overlay(im))
+        draw.rectangle((240, 160, 320, 188), fill="#ffc320")
+        self.assertTrue(control_area_clear(im))
+        self.assertTrue(central_action_overlay(im))
+
     def test_visible_controls_never_authorize_discard(self):
         from workspace.hint_alpha.video_test import completion_message
         self.assertIn('疑似', completion_message(True))

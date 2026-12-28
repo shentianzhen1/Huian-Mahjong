@@ -423,8 +423,12 @@ class LiveResultExpiryTests(TestCase):
             hand_trusted=True, gold_trusted=True, gold_tile='E',
             meld_trusted=(True, False), melds=(((), (), (), ()), ()))
         result = SimpleNamespace(phase='POST_DRAW_COMPLETE')
-        def show(pair=False, label=None, allowed=True, clear=True):
-            return app._completion_review(snap, result, allowed, pair, label, '向听提示：完成', clear=clear)
+        def show(pair=False, label=None, allowed=True, clear=True, step=.4, gap=.05):
+            captured = self.now.return_value + step
+            app.live_guard.last_frame = app.live_guard.last_result = captured
+            self.now.return_value = captured + .01
+            return app._completion_review(snap, result, allowed, pair, label, '向听提示：完成',
+                                          clear_since=captured - gap if clear else None)
         return snap, show
 
     def test_pass_requires_manual_confirmation_and_same_hand(self):
@@ -453,3 +457,45 @@ class LiveResultExpiryTests(TestCase):
             reset()
             self.app._review_after_pass()
             self.assertIsNone(self.app._pass_text)
+
+    def test_fresh_hand_does_not_extend_old_prompt(self):
+        _, show = self.prepare_pass_review()
+        show(True, '自摸')
+        show()
+        self.assertIsNotNone(self.app._pass_hand)
+        show(step=1.)
+        show(step=1.)
+        self.assertIsNone(self.app._pass_key)
+        self.app.pass_review_button.configure.assert_called_with(state='disabled')
+
+    def test_both_clear_frames_must_follow_prompt_in_order(self):
+        _, show = self.prepare_pass_review()
+        show(True, '游金')
+        show(step=.1)
+        self.assertIsNone(self.app._pass_hand)
+        for gap in (.6, 0., -1.):
+            show(gap=gap)
+            self.assertIsNone(self.app._pass_hand)
+        show()
+        self.assertIsNotNone(self.app._pass_hand)
+
+    def test_click_after_prompt_timeout_with_fresh_result(self):
+        _, show = self.prepare_pass_review()
+        show(True, '自摸')
+        show(step=1.)
+        self.now.return_value += 1.1
+        self.assertFalse(self.app.live_guard.stale(self.now.return_value))
+        self.app._review_after_pass()
+        self.assertIsNone(self.app._pass_key)
+        self.assertIsNone(self.app._pass_text)
+
+    def test_occlusion_ends_confirmed_review(self):
+        _, show = self.prepare_pass_review()
+        show(True, '游金')
+        show()
+        self.app._review_after_pass()
+        self.assertIn('手动确认', show())
+        show(clear=False)
+        self.assertEqual(show(), '向听提示：完成')
+        self.assertIsNone(self.app._pass_key)
+        self.assertIsNone(self.app._pass_hand)

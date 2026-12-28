@@ -808,6 +808,18 @@ def action_pair_label(image):
         return None
 
 
+def central_action_overlay(image):
+    """Veto manual review during large gold action effects, without inferring a win."""
+    from PIL import Image
+    w, h = image.size
+    region = image.crop((round(226*w/560), round(146*h/258),
+                         round(334*w/560), round(207*h/258)))
+    grid = region.convert("RGB").resize((54, 30), Image.Resampling.BOX)
+    pixels = grid.get_flattened_data() if hasattr(grid, "get_flattened_data") else grid.getdata()
+    # Large lettering covers much more of the region than tile markings.
+    return sum(r > 180 and r-b > 100 and 75 < g < r for r, g, b in pixels) >= 160
+
+
 def control_area_clear(image):
     """Require visible table felt where both controls were, not just a failed match."""
     try:
