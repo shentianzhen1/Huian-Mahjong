@@ -423,7 +423,7 @@ class LiveResultExpiryTests(TestCase):
             hand_trusted=True, gold_trusted=True, gold_tile='E',
             meld_trusted=(True, False), melds=(((), (), (), ()), ()))
         result = SimpleNamespace(phase='POST_DRAW_COMPLETE')
-        def show(pair=False, label=None, allowed=True, clear=True, step=.1, gap=.05):
+        def show(pair=False, label=None, allowed=True, clear=True, step=.4, gap=.05):
             captured = self.now.return_value + step
             app.live_guard.last_frame = app.live_guard.last_result = captured
             self.now.return_value = captured + .01
@@ -471,7 +471,9 @@ class LiveResultExpiryTests(TestCase):
     def test_both_clear_frames_must_follow_prompt_in_order(self):
         _, show = self.prepare_pass_review()
         show(True, '游金')
-        for gap in (.5, 0., -1.):
+        show(step=.1)
+        self.assertIsNone(self.app._pass_hand)
+        for gap in (.6, 0., -1.):
             show(gap=gap)
             self.assertIsNone(self.app._pass_hand)
         show()
