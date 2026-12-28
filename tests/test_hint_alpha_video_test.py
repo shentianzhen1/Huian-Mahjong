@@ -127,6 +127,34 @@ class CompletionCueTests(unittest.TestCase):
         self.assertEqual(stats["discard_windows"], 0)
 
 
+    def test_offline_delta_tolerates_unknown_number_without_authorizing_actions(self):
+        from workspace.hint_alpha.video_test import _completion_transitions
+
+        def sample(t, phase, tiles):
+            return dict(display_allowed=True, hint=dict(phase=phase),
+                        snapshot=dict(timestamp_seconds=t, own_hand=tiles, gold_tile="E",
+                                      meld_trusted=[True, False], melds=[[(), (), (), ()], []],
+                                      hand_trusted=True, gold_trusted=True, stream_epoch=0))
+        tiles = ["P1", "P2", "P3", "S1", "S1"]
+        rows = [sample(1., "POST_DRAW_COMPLETE", tiles),
+                dict(display_allowed=False, hand_boundary_pending=True, snapshot=dict(stream_epoch=0)),
+                sample(2., "PRE_DRAW", tiles[:-1]), sample(2.4, "PRE_DRAW", tiles[:-1])]
+        result, = _completion_transitions(rows, [])
+        self.assertEqual(result["missing_tile"], "S1")
+        self.assertIn("S1", result["structural_candidates"])
+        self.assertTrue(result["boundary_pending_seen"])
+        self.assertFalse(result["action_confirmed"])
+        self.assertFalse(result["safe_for_executor"])
+        self.assertNotIn("best_discards", rows[0]["hint"])
+        boundary = dict(gold_hand_boundary=dict(reset_reason="sequential_hand"))
+        self.assertEqual(_completion_transitions(rows, [{}, boundary, {}, {}]), [])
+        self.assertEqual(_completion_transitions(rows[:-1], []), [])
+        for change in (dict(timestamp_seconds=4.), dict(gold_tile="P1"), dict(stream_epoch=1),
+                       dict(own_hand=["S1"] * 4), dict(hand_trusted=False)):
+            changed = dict(rows[-1], snapshot={**rows[-1]["snapshot"], **change})
+            self.assertEqual(_completion_transitions(rows[:-1] + [changed], []), [])
+
+
 class VideoTestSummaryTests(unittest.TestCase):
     def test_summary_is_development_only_and_keeps_unknowns_explicit(self):
         runtime_rows = [
