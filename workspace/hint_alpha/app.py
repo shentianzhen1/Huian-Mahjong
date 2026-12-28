@@ -1855,7 +1855,8 @@ class HintAlphaApp(tk.Tk):
                     report["controls_clear_since"] = samples[-2][1]
             report["experimental_edge_seams"] = edge_seams
             report["stream_epoch"] = generation
-            report["runtime_elapsed_seconds"] = time.monotonic() - started
+            report["runtime_ready_monotonic"] = time.monotonic()
+            report["runtime_elapsed_seconds"] = report["runtime_ready_monotonic"] - started
             payload = ("ok", session_id, generation, captured, report)
         except Exception as exc:
             payload = ("error", session_id, generation, captured, f"{type(exc).__name__}: {exc}")
@@ -1907,6 +1908,22 @@ class HintAlphaApp(tk.Tk):
         self.last_runtime_started = now
         self.runtime_motion_retry_after = None
         self.runtime_motion_retry_active = early
+        self.after(20, self._poll_runtime_result, worker, self.runtime_result_queue)
+
+    def _poll_runtime_result(self, worker, results):
+        # Tk thread only. A regular tick may already have consumed this result,
+        # replaced the worker, or detached this queue after a capture reset.
+        if (not self.runtime_busy or self.runtime_worker_thread is not worker
+                or self.runtime_result_queue is not results):
+            return
+        if results.empty():
+            if worker.is_alive():
+                self.after(20, self._poll_runtime_result, worker, results)
+            return
+        try:
+            self._drain_live_results()
+        except Exception as exc:
+            self._capture_error(exc)
 
     @staticmethod
     def _format_shanten_hint(result):
@@ -2224,6 +2241,10 @@ class HintAlphaApp(tk.Tk):
                     "possible_action_label": action_label,
                     "captured_monotonic": captured,
                     "runtime_elapsed_seconds": report.get("runtime_elapsed_seconds"),
+                    "result_queue_wait_seconds": (
+                        max(0., now - report["runtime_ready_monotonic"])
+                        if "runtime_ready_monotonic" in report else None
+                    ),
                     "identity_rejections": {
                         region: [
                             item.get("identity_reason", "missing")
@@ -2407,6 +2428,8 @@ class HintAlphaApp(tk.Tk):
             self.live_guard.observe(sequence, captured)
         self.public_frames.append(self.frame.copy())
         self.runtime_frames.append((sequence, captured, self.frame.copy()))
+        # The worker owns copies and can start while recording processes the frame.
+        self._schedule_runtime_read(captured)
         self._ensure_auto_recorder()
         if self.auto_recorder:
             path = self.auto_recorder.process(
@@ -2416,7 +2439,6 @@ class HintAlphaApp(tk.Tk):
                 self.evidence.mark(
                     "HAND_RECORDING_SAVED", {"path": str(path)}, source=self.source
                 )
-        self._schedule_runtime_read(captured)
         self._schedule_public_read(captured)
         self.capture_status.set(
             f"{self.backend_name} | {size[0]}×{size[1]} | "
@@ -2503,19 +2525,30 @@ class HintAlphaApp(tk.Tk):
                 {'captured_monotonic': expired_capture, 'safe_for_executor': False},
                 source=self.source)
 
+    def _drain_live_results(self):
+        now = time.monotonic()
+        if self.live_guard.capture_stale(now):
+            self._invalidate_advice("采集画面已过期")
+        elif self.live_guard.stale(now):
+            self._expire_runtime_advice()
+        if (self.__dict__.get('_pass_key') is not None and not self._pass_text
+                and not self._pass_prompt_fresh(now)):
+            self._clear_pass_review()
+        self._consume_public_result()
+        self._expire_public_observation(now)
+        self._consume_runtime_result()
+
+    def _capture_error(self, exc):
+        if self.evidence:
+            self.evidence.mark(
+                "CAPTURE_ERROR", {"error": f"{type(exc).__name__}: {exc}"}
+            )
+        self._invalidate_advice("采集错误")
+        self.capture_status.set(f"采集错误：{exc}")
+
     def tick(self):
         try:
-            now = time.monotonic()
-            if self.live_guard.capture_stale(now):
-                self._invalidate_advice("采集画面已过期")
-            elif self.live_guard.stale(now):
-                self._expire_runtime_advice()
-            if (self.__dict__.get('_pass_key') is not None and not self._pass_text
-                    and not self._pass_prompt_fresh(now)):
-                self._clear_pass_review()
-            self._consume_public_result()
-            self._expire_public_observation(now)
-            self._consume_runtime_result()
+            self._drain_live_results()
             self._consume_video_test_events()
             if self.demo:
                 from PIL import ImageDraw
@@ -2554,12 +2587,7 @@ class HintAlphaApp(tk.Tk):
                 if not self.session.process.is_alive():
                     raise RuntimeError("采集进程退出")
         except Exception as exc:
-            if self.evidence:
-                self.evidence.mark(
-                    "CAPTURE_ERROR", {"error": f"{type(exc).__name__}: {exc}"}
-                )
-            self._invalidate_advice("采集错误")
-            self.capture_status.set(f"采集错误：{exc}")
+            self._capture_error(exc)
         finally:
             self.after(100, self.tick)
 
