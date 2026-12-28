@@ -1150,6 +1150,13 @@ class HintAlphaApp(tk.Tk):
                     options = "、".join(self._tile_label(t) for t in item['structural_candidates'])
                     review = (f"\n完成牌型后手牌变化 {len(deltas)} 次，末次 {item['after_seconds']:.1f} 秒"
                               f"少了{tile}（动作未确认） · 牌型候选 {options}")
+                gaps = runtime.get("draw_gap_reviews") or []
+                if gaps:
+                    gap = gaps[-1]
+                    review += (f"\n事后复盘 · 摸牌未识别 {len(gaps)} 段，末次 "
+                               f"{gap['before_seconds']:.1f}–{gap['after_seconds']:.1f} 秒："
+                               f"少了{self._tile_label(gap['missing_tile'])}，"
+                               f"多了{self._tile_label(gap['added_tile'])}（动作未确认）")
                 self.video_test_runtime_status.set(
                     "Runtime Vision："
                     f"{runtime['accepted_windows']}接受 / "
