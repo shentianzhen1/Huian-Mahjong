@@ -1797,12 +1797,12 @@ class HintAlphaApp(tk.Tk):
             # Lazy import keeps non-Vision Hint Alpha utilities importable
             # without forcing OpenCV into every core-only process.
             from workspace.vision.tiles_runtime_v0_2.runtime_reader import (
-                read_stable_frames,
+                BurstGoldCache, read_stable_frames,
             )
 
             frame_ids = tuple(sample[0] for sample in samples)
             images = tuple(sample[-1] for sample in samples)
-            reader_kwargs = {'geometry_cache': {}}
+            reader_kwargs = {'geometry_cache': {}, 'gold_cache': BurstGoldCache()}
             edge_seams = self.__dict__.get('experimental_edge_seams', False)
             packet = self.__dict__.get('experimental_hand_packet') if edge_seams else None
             if packet or edge_seams:
