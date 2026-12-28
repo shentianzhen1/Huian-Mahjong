@@ -183,7 +183,8 @@ def collect_doctor_report(output_root: str | Path | None = None) -> DoctorReport
             required=is_windows,
         ))
 
-    tesseract = shutil.which("tesseract")
+    from workspace.vision.ocr_runtime import bundled_tesseract
+    tesseract = bundled_tesseract() or shutil.which("tesseract")
     checks.append(DoctorCheck(
         "ocr.tesseract",
         "PASS" if tesseract else "WARN",

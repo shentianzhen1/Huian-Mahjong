@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -144,7 +145,9 @@ class TesseractCLIBackend:
         timeout_seconds=3.0,
         whitelist="0123456789",
     ):
-        self.command = command
+        from workspace.vision.ocr_runtime import bundled_tesseract
+        self._bundled = bundled_tesseract() if command == "tesseract" else None
+        self.command = self._bundled or command
         self.timeout_seconds = float(timeout_seconds)
         self.whitelist = str(whitelist)
         if not self.whitelist:
@@ -175,9 +178,15 @@ class TesseractCLIBackend:
             "-c",
             "user_defined_dpi=300",
         ]
+        options = {}
+        if self._bundled:
+            # Relative data path also works under non-ASCII Windows user names.
+            options["cwd"] = str(Path(self._bundled).parent)
+            command[3:3] = ["--tessdata-dir", "tessdata", "-l", "eng"]
         try:
             result = subprocess.run(
                 command,
+                **options,
                 input=encoded.tobytes(),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
