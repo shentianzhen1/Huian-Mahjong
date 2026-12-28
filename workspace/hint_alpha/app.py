@@ -1838,6 +1838,8 @@ class HintAlphaApp(tk.Tk):
                 not report["possible_action_pair"] and len(images) >= 2
                 and frame_ids[-2] < frame_ids[-1]
                 and all(control_area_clear(img) for img in images[-2:]))
+            if report["control_area_clear"]:
+                report["controls_clear_since"] = samples[-2][1]
             report["experimental_edge_seams"] = edge_seams
             report["stream_epoch"] = generation
             report["runtime_elapsed_seconds"] = time.monotonic() - started
@@ -1961,7 +1963,7 @@ class HintAlphaApp(tk.Tk):
         return prefix + HintAlphaApp._format_shanten_hint(advisory.hint)
 
     def _clear_pass_review(self, *_):
-        self._pass_key = self._pass_hand = self._pass_text = None
+        self._pass_key = self._pass_hand = self._pass_text = self._pass_seen_at = None
         button = self.__dict__.get('pass_review_button')
         if button is not None:
             button.configure(state="disabled")
@@ -1977,26 +1979,35 @@ class HintAlphaApp(tk.Tk):
         if not self.__dict__.get('_writing_live_hint'):
             self._clear_pass_review()
 
+    def _pass_prompt_fresh(self, now):
+        # New hand results cannot renew an old action prompt.
+        seen = self._pass_seen_at
+        return seen is not None and 0 <= now - seen <= self.live_guard.max_age
+
     def _review_after_pass(self):
         # Explicit user confirmation, never an action on the game window.
         hand = self.__dict__.get('_pass_hand')
         guard = self.live_guard
         now = time.monotonic()
         if (not hand or not guard.active or guard.last_result is None or guard.stale(now)
-                or self._pass_key[0] != guard.generation):
+                or not self._pass_prompt_fresh(now) or self._pass_key[0] != guard.generation):
             self._clear_pass_review()
             return
         from .current_snapshot_advisor import _structural_best_discards
         tiles, gold, meld_count = hand
         choices = _structural_best_discards(tiles, gold_tile=gold, open_melds=meld_count)
-        if not choices or guard.stale(time.monotonic()):
+        now = time.monotonic()
+        if guard.stale(now) or not self._pass_prompt_fresh(now):
+            self._clear_pass_review()
+            return
+        if not choices:
             return
         names = "、".join(self._tile_label(item.discard) for item in choices)
         self._pass_text = f"已手动确认过牌 · 仅按牌型计算，{choices[0].shanten}向听候选：{names}"
         self._show_live_hint(self._pass_prefix + self._pass_text)
         self.pass_review_button.configure(state="disabled")
 
-    def _completion_review(self, snapshot, result, allowed, pair, label, message, *, clear):
+    def _completion_review(self, snapshot, result, allowed, pair, label, message, *, clear_since):
         button = self.__dict__.get('pass_review_button')
         if button is None:
             return message
@@ -2011,9 +2022,20 @@ class HintAlphaApp(tk.Tk):
             self._clear_pass_review()
             if pair and label in ("自摸", "游金"):
                 self._pass_key = key
+                self._pass_seen_at = self.live_guard.last_result
             return message
-        if not clear:
-            self._pass_hand = self._pass_text = None
+        now = time.monotonic()
+        captured = self.live_guard.last_result
+        if not self._pass_text and not self._pass_prompt_fresh(now):
+            self._clear_pass_review()
+            return message
+        if not (clear_since is not None and captured is not None
+                and self._pass_seen_at < clear_since < captured <= now
+                and now - clear_since <= self.live_guard.max_age):
+            if self._pass_text:
+                self._clear_pass_review()
+                return message
+            self._pass_hand = None
             button.configure(state="disabled")
             return message
         # The controls disappeared on a later accepted sample of the same hand.
@@ -2149,7 +2171,7 @@ class HintAlphaApp(tk.Tk):
             action_label=action_label, promoted=runtime_promoted_for_hint)
         self._show_live_hint(self._completion_review(
             snapshot, result, display_allowed, action_pair, action_label, message,
-            clear=report.get("control_area_clear") is True))
+            clear_since=report.get("controls_clear_since") if report.get("control_area_clear") is True else None))
 
         event_key = (
             result.status,
@@ -2472,6 +2494,9 @@ class HintAlphaApp(tk.Tk):
                 self._invalidate_advice("采集画面已过期")
             elif self.live_guard.stale(now):
                 self._expire_runtime_advice()
+            if (self.__dict__.get('_pass_key') is not None and not self._pass_text
+                    and not self._pass_prompt_fresh(now)):
+                self._clear_pass_review()
             self._consume_public_result()
             self._expire_public_observation(now)
             self._consume_runtime_result()
