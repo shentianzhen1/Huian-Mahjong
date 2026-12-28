@@ -413,6 +413,67 @@ class LiveResultExpiryTests(TestCase):
     def test_unknown_draw_preserves_standard_cadence(self):
         self.assertIsNone(self.submit_draw_gap(trial=False)['early_check_requested'])
 
+    def test_fast_poll_waits_only_for_current_worker(self):
+        app = self.app
+        worker = app.runtime_worker_thread = Mock()
+        results = app.runtime_result_queue
+        app._drain_live_results = Mock()
+        app._poll_runtime_result(worker, results)
+        app.after.assert_called_once_with(20, app._poll_runtime_result, worker, results)
+        app.after.reset_mock()
+        worker.is_alive.return_value = False
+        app._poll_runtime_result(worker, results)
+        results.put("ready")
+        app._poll_runtime_result(Mock(), results)
+        app._poll_runtime_result(worker, queue.Queue())
+        app.runtime_busy = False
+        app._poll_runtime_result(worker, results)
+        app._drain_live_results.assert_not_called()
+        app.after.assert_not_called()
+
+    def test_fast_poll_consumes_once_in_public_first_order(self):
+        app = self.app
+        worker = app.runtime_worker_thread = Mock()
+        results = app.runtime_result_queue
+        calls = []
+        app._consume_public_result = lambda: calls.append("public")
+        app._expire_public_observation = lambda now: calls.append("expiry")
+        def consume():
+            calls.append(results.get_nowait())
+            app.runtime_busy = False
+        app._consume_runtime_result = consume
+        app.live_guard.last_result = 12.
+        results.put("runtime")
+        app._poll_runtime_result(worker, results)
+        app._poll_runtime_result(worker, results)
+        self.assertEqual(calls, ["public", "expiry", "runtime"])
+        app.after.assert_not_called()
+
+    def test_fast_poll_records_queue_wait_once(self):
+        app = self.app
+        worker = app.runtime_worker_thread = Mock()
+        report = runtime_report(gold='S8', frames=(5, 6, 7))
+        report['runtime_ready_monotonic'] = 12.085
+        app.runtime_result_queue.put(('ok', 'runtime-live', 0, 12., report))
+        app._poll_runtime_result(worker, app.runtime_result_queue)
+        event = app.evidence.mark.call_args.args[1]
+        self.assertAlmostEqual(event['result_queue_wait_seconds'], .015)
+        count = app.evidence.mark.call_count
+        self.tick(12.15)
+        self.assertEqual(app.evidence.mark.call_count, count)
+
+    def test_fast_poll_discards_expired_capture(self):
+        app = self.app
+        worker = app.runtime_worker_thread = Mock()
+        results = app.runtime_result_queue
+        results.put(("error", "runtime-live", 0, 12., "stale"))
+        self.now.return_value = 14.1
+        app._poll_runtime_result(worker, results)
+        self.assertIsNot(app.runtime_result_queue, results)
+        self.assertFalse(app.live_guard.active)
+        self.assertFalse(app.runtime_busy)
+        self.assertFalse(results.empty())
+
     def prepare_pass_review(self):
         app = self.app
         app.pass_review_button = Mock()
