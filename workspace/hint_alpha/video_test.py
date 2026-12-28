@@ -542,6 +542,87 @@ def _completion_transitions(rows, public_rows):
     return reviews
 
 
+def _draw_gap_reviews(rows, public_rows):
+    """Retrospective only. Never inject reconstructed tiles into runtime rows."""
+    def stable(row):
+        s = row.get("snapshot") or {}
+        return (row.get("display_allowed") is True
+                and (row.get("hint") or {}).get("phase") == "PRE_DRAW"
+                and s.get("hand_trusted") and s.get("gold_trusted") and s.get("gold_tile")
+                and s.get("own_hand") and s.get("melds") and (s.get("meld_trusted") or [False])[0])
+
+    reviews = []
+    for i in range(1, len(rows) - 3):
+        if not stable(rows[i - 1]) or not stable(rows[i]) or rows[i + 1].get("display_allowed"):
+            continue
+        j = i + 1
+        while j < len(rows) and not rows[j].get("display_allowed"):
+            j += 1
+        if j + 1 >= len(rows) or not stable(rows[j]) or not stable(rows[j + 1]):
+            continue
+        span = rows[i - 1:j + 2]
+        snapshots = [r.get("snapshot") or {} for r in span]
+        before, after = snapshots[1], snapshots[-2]
+        times = [s.get("timestamp_seconds") for s in snapshots]
+        if (not all(isinstance(t, (int, float)) and math.isfinite(t) for t in times)
+                or times[-1] - times[0] > 4
+                or not all(0 < b-a <= 1 for a, b in zip(times, times[1:]))):
+            continue
+        boundaries = [r.get("gold_hand_boundary") or {} for r in public_rows[i - 1:j + 2]]
+        if (any(b.get("reset_reason") == "sequential_hand" for b in boundaries[1:])
+                or len({b["confirmed_hand"] for b in boundaries if b.get("confirmed_hand") is not None}) > 1):
+            continue
+        if any(s.get("source_session") != before.get("source_session")
+               or s.get("stream_epoch") != before.get("stream_epoch")
+               or s.get("gold_tile") not in (None, before["gold_tile"])
+               or (s.get("melds") and s["melds"][0] and s["melds"][0] != before["melds"][0])
+               for s in snapshots):
+            continue
+        fixed = (snapshots[0], before, after, snapshots[-1])
+        if any(s["melds"][0] != before["melds"][0] for s in fixed):
+            continue
+        old, new = Counter(before["own_hand"]), Counter(after["own_hand"])
+        removed, added = list((old-new).elements()), list((new-old).elements())
+        if (len(removed) != 1 or len(added) != 1 or old != Counter(fixed[0]["own_hand"])
+                or new != Counter(fixed[-1]["own_hand"])):
+            continue
+        # An isolated unidentified draw must precede any unreadable motion.
+        gaps = 0
+        motion = False
+        matching_draw_seen = False
+        for row in rows[i+1:j]:
+            tiles = (row.get("snapshot") or {}).get("own_hand")
+            if not tiles and gaps and row.get("geometry_untrusted"):
+                motion = True
+                continue
+            # A shifted sample may see the full hand once during the lift.
+            # It can corroborate the delta but cannot replace either endpoint.
+            if (gaps and not motion and tiles and not row.get("geometry_untrusted")
+                    and (row.get("diagnostics") or {}).get("primary_advice_blocker") == "stability"
+                    and Counter(tiles) == old + Counter(added)):
+                matching_draw_seen = True
+                continue
+            if (motion or matching_draw_seen or not isolated_draw_gap(tiles, (row.get("identity_observations") or {}).get("components"))
+                    or Counter(tiles[:-1]) != old):
+                break
+            gaps += 1
+        else:
+            if not gaps:
+                continue
+            from .current_snapshot_advisor import _structural_best_discards
+            try:
+                choices = _structural_best_discards(tuple(before["own_hand"]) + (added[0],),
+                    gold_tile=before["gold_tile"], open_melds=len(before["melds"][0]))
+            except (ValueError, KeyError, TypeError, IndexError):
+                continue
+            reviews.append(dict(before_seconds=times[1], after_seconds=times[-2],
+                                missing_tile=removed[0], added_tile=added[0], draw_gap_windows=gaps,
+                                matching_draw_seen=matching_draw_seen,
+                                hypothetical_discards=[c.discard for c in choices],
+                                action_confirmed=False, safe_for_executor=False, display_allowed=False))
+    return reviews
+
+
 def summarize_video_test(runtime_rows, public_rows, source):
     runtime_rows = list(runtime_rows)
     public_rows = list(public_rows)
@@ -615,6 +696,7 @@ def summarize_video_test(runtime_rows, public_rows, source):
             "trusted_gold_windows": trusted_gold_windows,
             "discard_windows": discard_windows,
             "structure_complete_windows": complete_windows,
+            "draw_gap_reviews": _draw_gap_reviews(runtime_rows, public_rows),
             "completion_hand_deltas": _completion_transitions(runtime_rows, public_rows),
             "complete_with_possible_action_pair": possible_pair_windows,
             "possible_action_labels": dict(possible_labels),

@@ -650,3 +650,57 @@ class HandGapTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DrawGapReviewTests(unittest.TestCase):
+    def timeline(self):
+        before = ["E", "P6", "P6", "S1", "S2", "S3", "S7"]
+        after = before[:-1] + ["S8"]
+        def row(t, hand, visible=True):
+            return dict(display_allowed=visible, hint=dict(phase="PRE_DRAW" if visible else None),
+                        snapshot=dict(own_hand=hand, hand_trusted=visible, gold_trusted=True,
+                                      gold_tile="E", stream_epoch=0, source_session="a",
+                                      meld_trusted=[True], melds=[[(), (), ()]], timestamp_seconds=t))
+        missing = row(.8, before + [None], False)
+        missing["identity_observations"] = dict(components=[dict(region_candidate="hand")]*7
+                                                + [dict(region_candidate="draw_visual")])
+        blank = dict(row(1.2, [], False), geometry_untrusted=True)
+        return [row(0, before), row(.4, before), missing, blank, row(1.6, after), row(2, after)]
+
+    def test_offline_only_without_hand_number(self):
+        from workspace.hint_alpha.video_test import _draw_gap_reviews
+        rows = self.timeline()
+        original = json.dumps(rows)
+        review, = _draw_gap_reviews(rows, [])
+        self.assertEqual((review["missing_tile"], review["added_tile"]), ("S7", "S8"))
+        self.assertIn("S7", review["hypothetical_discards"])
+        for field in ("display_allowed", "action_confirmed", "safe_for_executor"):
+            self.assertFalse(review[field])
+        self.assertEqual(json.dumps(rows), original)
+
+    def test_ambiguous_changes_and_interrupted_sessions_do_not_reconstruct(self):
+        from workspace.hint_alpha.video_test import _draw_gap_reviews
+        for index, change in [(0, dict(hand_trusted=False)), (1, dict(gold_tile="M1")),
+                              (2, dict(stream_epoch=1)), (3, dict(source_session="b")),
+                              (4, dict(melds=[[(), ()]])), (5, dict(timestamp_seconds=6)),
+                              (5, dict(own_hand=["P1"] * 7))]:
+            rows = self.timeline()
+            rows[index]["snapshot"].update(change)
+            self.assertEqual(_draw_gap_reviews(rows, []), [])
+        rows = self.timeline()
+        self.assertEqual(_draw_gap_reviews(rows, [{}, {}, dict(
+            gold_hand_boundary=dict(reset_reason="sequential_hand"))]), [])
+        rows[2]["identity_observations"]["components"][-1]["region_candidate"] = "hand"
+        self.assertEqual(_draw_gap_reviews(rows, []), [])
+
+    def test_shifted_sample_only_accepts_a_matching_unstable_hand(self):
+        from workspace.hint_alpha.video_test import _draw_gap_reviews
+        rows = self.timeline()
+        hand = rows[1]["snapshot"]["own_hand"] + ["S8"]
+        rows.insert(3, dict(rows[2], snapshot=dict(rows[2]["snapshot"], own_hand=hand,
+            timestamp_seconds=1.), diagnostics=dict(primary_advice_blocker="stability")))
+        review, = _draw_gap_reviews(rows, [])
+        self.assertTrue(review["matching_draw_seen"])
+        self.assertFalse(review["display_allowed"])
+        hand[-1] = "S9"
+        self.assertEqual(_draw_gap_reviews(rows, []), [])
