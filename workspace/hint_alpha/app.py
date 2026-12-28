@@ -1142,6 +1142,14 @@ class HintAlphaApp(tk.Tk):
                 missing_gold_summary = "、".join(
                     f"{tile} {count}窗" for tile, count in missing_gold.items()
                 )
+                deltas = runtime.get("completion_hand_deltas") or []
+                review = ""
+                if deltas:
+                    item = deltas[-1]
+                    tile = self._tile_label(item['missing_tile'])
+                    options = "、".join(self._tile_label(t) for t in item['structural_candidates'])
+                    review = (f"\n完成牌型后手牌变化 {len(deltas)} 次，末次 {item['after_seconds']:.1f} 秒"
+                              f"少了{tile}（动作未确认） · 牌型候选 {options}")
                 self.video_test_runtime_status.set(
                     "Runtime Vision："
                     f"{runtime['accepted_windows']}接受 / "
@@ -1153,6 +1161,7 @@ class HintAlphaApp(tk.Tk):
                     f"金牌票数={gold_votes or 'none'}\n"
                     + format_advice_blockers(runtime.get('structural_blocker_windows'))
                     + format_geometry_region_changes(runtime.get('geometry_region_count_change_windows'))
+                    + review
                     + (f"\n待复核金标候选：{missing_gold_summary}" if missing_gold_summary else "")
                 )
                 public = result["public_state"]
