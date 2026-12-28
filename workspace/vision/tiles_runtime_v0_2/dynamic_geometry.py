@@ -121,15 +121,33 @@ def _split_joined_component(
 
 
 def _bright_boxes(frame: np.ndarray, *, edge_seams=False) -> list[tuple[int, int, int, int]]:
-    height, width = frame.shape[:2]
+    return _bright_boxes_from_mask(_bright_mask(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)), edge_seams)
+
+
+def _bright_mask(hsv):
     # HSV value preserves bright tile faces carrying saturated red/green art.
     # A grayscale threshold underweights those colours and can merge or lose
     # otherwise clear meld components.
-    value = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)[:, :, 2]
-    mask = (value > 150).astype(np.uint8) * 255
+    return cv2.threshold(cv2.extractChannel(hsv, 2), 150, 255, cv2.THRESH_BINARY)[1]
+
+
+def _lower_start(height):
+    # A clipped component touches the guard row, so its original y gate
+    # still rejects it. Keep the full mask for seam and orientation tests.
+    return max(0, int(height * 0.78) - 1)
+
+
+def _lower_stats(mask, start):
     count, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    stats[1:count, cv2.CC_STAT_TOP] += start
+    return stats[1:count]
+
+
+def _bright_boxes_from_mask(mask, edge_seams):
+    height, width = mask.shape
+    start = _lower_start(height)
     raw_boxes = []
-    for x, y, box_width, box_height, area in stats[1:count]:
+    for x, y, box_width, box_height, area in _lower_stats(mask[start:], start):
         if y < height * 0.78 or box_height < height * 0.08:
             continue
         # The wider upper bound is only an intake bound.  Oversized candidates
@@ -301,9 +319,15 @@ def _upper_gold_boxes(frame: np.ndarray) -> list[tuple[int, int, int, int]]:
     This explicit normalized UI region complements the legacy lower display.
     Multiple candidates abstain rather than choosing the largest decoration.
     """
-    height, width = frame.shape[:2]
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, (15, 30, 100), (45, 255, 255))
+    return _upper_gold_from_hsv(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV))
+
+
+def _upper_gold_from_hsv(hsv):
+    height, width = hsv.shape[:2]
+    # The latest allowed top plus maximum face height is 0.40 + 0.18.
+    # Include a guard on both cut edges so clipped artwork cannot qualify.
+    region = hsv[:int(height * 0.58) + 2, :int(width * 0.20) + 1]
+    mask = cv2.inRange(region, (15, 30, 100), (45, 255, 255))
     count, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
     candidates = []
     for x, y, w, h, area in stats[1:count]:
@@ -317,12 +341,15 @@ def _upper_gold_boxes(frame: np.ndarray) -> list[tuple[int, int, int, int]]:
     return sorted(candidates)
 
 def _gold_boxes(frame: np.ndarray) -> list[tuple[int, int, int, int]]:
-    height, width = frame.shape[:2]
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    yellow = cv2.inRange(hsv, (15, 70, 100), (45, 255, 255))
-    count, _, stats, _ = cv2.connectedComponentsWithStats(yellow, 8)
+    return _lower_gold_from_hsv(cv2.cvtColor(frame, cv2.COLOR_BGR2HSV))
+
+
+def _lower_gold_from_hsv(hsv):
+    height, width = hsv.shape[:2]
+    start = _lower_start(height)
+    yellow = cv2.inRange(hsv[start:], (15, 70, 100), (45, 255, 255))
     candidates = []
-    for x, y, box_width, box_height, area in stats[1:count]:
+    for x, y, box_width, box_height, area in _lower_stats(yellow, start):
         if y < height * 0.78 or area < width * height * 0.003:
             continue
         if not width * 0.02 <= box_width <= width * 0.07:
@@ -374,13 +401,13 @@ def _gold_is_draw_visual(
 def detect_dynamic_geometry(image: Image.Image, *, frame: str | int | None = None,
                             session: str | None = None, edge_seams=False) -> GeometryFrame:
     """Observe hand/draw_visual/gold/meld candidates without a fixed layout or count."""
-    array = cv2.cvtColor(np.asarray(image.convert("RGB")), cv2.COLOR_RGB2BGR)
-    height, width = array.shape[:2]
-    value = cv2.cvtColor(array, cv2.COLOR_BGR2HSV)[:, :, 2]
-    bright_mask = (value > 150).astype(np.uint8) * 255
-    all_boxes = _bright_boxes(array, edge_seams=edge_seams)
-    yellow_boxes = _gold_boxes(array)
-    upper_gold = _upper_gold_boxes(array)
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    hsv = cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2HSV)
+    height, width = hsv.shape[:2]
+    bright_mask = _bright_mask(hsv)
+    all_boxes = _bright_boxes_from_mask(bright_mask, edge_seams)
+    yellow_boxes = _lower_gold_from_hsv(hsv)
+    upper_gold = _upper_gold_from_hsv(hsv)
     preliminary_widths = [box[2] for box in all_boxes]
     preliminary_width = median(preliminary_widths) if preliminary_widths else 0.0
     preliminary_clusters = (
