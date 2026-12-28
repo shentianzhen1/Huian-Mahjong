@@ -1839,7 +1839,11 @@ class HintAlphaApp(tk.Tk):
                 and frame_ids[-2] < frame_ids[-1]
                 and all(control_area_clear(img) for img in images[-2:]))
             if report["control_area_clear"]:
-                report["controls_clear_since"] = samples[-2][1]
+                from .video_test import central_action_overlay
+                if any(central_action_overlay(img) for img in images[-2:]):
+                    report["central_action_overlay"] = True
+                else:
+                    report["controls_clear_since"] = samples[-2][1]
             report["experimental_edge_seams"] = edge_seams
             report["stream_epoch"] = generation
             report["runtime_elapsed_seconds"] = time.monotonic() - started
@@ -2031,6 +2035,8 @@ class HintAlphaApp(tk.Tk):
             return message
         if not (clear_since is not None and captured is not None
                 and self._pass_seen_at < clear_since < captured <= now
+                # A win animation can start just after the controls disappear.
+                and captured - self._pass_seen_at >= 0.35
                 and now - clear_since <= self.live_guard.max_age):
             if self._pass_text:
                 self._clear_pass_review()
@@ -2170,7 +2176,8 @@ class HintAlphaApp(tk.Tk):
             advisory, experimental=experimental, action_pair=action_pair,
             action_label=action_label, promoted=runtime_promoted_for_hint)
         self._show_live_hint(self._completion_review(
-            snapshot, result, display_allowed, action_pair, action_label, message,
+            snapshot, result, display_allowed and not report.get("central_action_overlay"),
+            action_pair, action_label, message,
             clear_since=report.get("controls_clear_since") if report.get("control_area_clear") is True else None))
 
         event_key = (
