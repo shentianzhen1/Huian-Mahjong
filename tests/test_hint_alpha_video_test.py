@@ -692,3 +692,15 @@ class DrawGapReviewTests(unittest.TestCase):
             gold_hand_boundary=dict(reset_reason="sequential_hand"))]), [])
         rows[2]["identity_observations"]["components"][-1]["region_candidate"] = "hand"
         self.assertEqual(_draw_gap_reviews(rows, []), [])
+
+    def test_shifted_sample_only_accepts_a_matching_unstable_hand(self):
+        from workspace.hint_alpha.video_test import _draw_gap_reviews
+        rows = self.timeline()
+        hand = rows[1]["snapshot"]["own_hand"] + ["S8"]
+        rows.insert(3, dict(rows[2], snapshot=dict(rows[2]["snapshot"], own_hand=hand,
+            timestamp_seconds=1.), diagnostics=dict(primary_advice_blocker="stability")))
+        review, = _draw_gap_reviews(rows, [])
+        self.assertTrue(review["matching_draw_seen"])
+        self.assertFalse(review["display_allowed"])
+        hand[-1] = "S9"
+        self.assertEqual(_draw_gap_reviews(rows, []), [])
