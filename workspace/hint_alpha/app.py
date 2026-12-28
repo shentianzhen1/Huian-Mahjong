@@ -1908,7 +1908,7 @@ class HintAlphaApp(tk.Tk):
         self.last_runtime_started = now
         self.runtime_motion_retry_after = None
         self.runtime_motion_retry_active = early
-        self.after(20, self._poll_runtime_result, worker, self.runtime_result_queue)
+        return worker
 
     def _poll_runtime_result(self, worker, results):
         # Tk thread only. A regular tick may already have consumed this result,
@@ -2429,7 +2429,9 @@ class HintAlphaApp(tk.Tk):
         self.public_frames.append(self.frame.copy())
         self.runtime_frames.append((sequence, captured, self.frame.copy()))
         # The worker owns copies and can start while recording processes the frame.
-        self._schedule_runtime_read(captured)
+        worker = self._schedule_runtime_read(captured)
+        if worker is not None:
+            self.after(20, self._poll_runtime_result, worker, self.runtime_result_queue)
         self._ensure_auto_recorder()
         if self.auto_recorder:
             path = self.auto_recorder.process(
