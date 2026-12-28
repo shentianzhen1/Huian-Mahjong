@@ -589,12 +589,20 @@ def _draw_gap_reviews(rows, public_rows):
         # An isolated unidentified draw must precede any unreadable motion.
         gaps = 0
         motion = False
+        matching_draw_seen = False
         for row in rows[i+1:j]:
             tiles = (row.get("snapshot") or {}).get("own_hand")
             if not tiles and gaps and row.get("geometry_untrusted"):
                 motion = True
                 continue
-            if (motion or not isolated_draw_gap(tiles, (row.get("identity_observations") or {}).get("components"))
+            # A shifted sample may see the full hand once during the lift.
+            # It can corroborate the delta but cannot replace either endpoint.
+            if (gaps and not motion and tiles and not row.get("geometry_untrusted")
+                    and (row.get("diagnostics") or {}).get("primary_advice_blocker") == "stability"
+                    and Counter(tiles) == old + Counter(added)):
+                matching_draw_seen = True
+                continue
+            if (motion or matching_draw_seen or not isolated_draw_gap(tiles, (row.get("identity_observations") or {}).get("components"))
                     or Counter(tiles[:-1]) != old):
                 break
             gaps += 1
@@ -609,6 +617,7 @@ def _draw_gap_reviews(rows, public_rows):
                 continue
             reviews.append(dict(before_seconds=times[1], after_seconds=times[-2],
                                 missing_tile=removed[0], added_tile=added[0], draw_gap_windows=gaps,
+                                matching_draw_seen=matching_draw_seen,
                                 hypothetical_discards=[c.discard for c in choices],
                                 action_confirmed=False, safe_for_executor=False, display_allowed=False))
     return reviews
