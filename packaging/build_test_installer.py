@@ -75,7 +75,15 @@ def bundle_ocr():
     staging = BUILD / 'tesseract-extracted'
     subprocess.run(['7z', 'x', '-y', '-o' + str(staging), str(archive)], check=True)
     engine, = staging.rglob('tesseract.exe')
-    model, = staging.rglob('eng.traineddata')
+    # The upstream Windows installer fetches language data during setup.
+    # Supply it at build time so the end user never needs the network.
+    model_url = 'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata'
+    model_digest = '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'
+    model = BUILD / 'eng.traineddata'
+    with urllib.request.urlopen(model_url, timeout=120) as src, model.open('wb') as dst:
+        shutil.copyfileobj(src, dst)
+    if hashlib.sha256(model.read_bytes()).hexdigest() != model_digest:
+        raise SystemExit('Tesseract model checksum mismatch')
     folder = RUNTIME / 'ocr'
     (folder / 'tessdata').mkdir(parents=True)
     for path in [engine, *engine.parent.glob('*.dll')]:
@@ -87,7 +95,7 @@ def bundle_ocr():
             dst = folder / 'notices' / path.relative_to(staging)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, dst)
-    (folder / 'SOURCE.txt').write_text(url + '\nSHA256 ' + digest + '\n', encoding='ascii')
+    (folder / 'SOURCE.txt').write_text(url + '\nSHA256 ' + digest + '\n' + model_url + '\nSHA256 ' + model_digest + '\n', encoding='ascii')
     # Run the actual application backend from the staged embedded Python.
     probe = """
 import cv2, numpy as np
@@ -105,7 +113,7 @@ print('BUNDLED_OCR_OK', text)
     subprocess.run([str(RUNTIME / 'python.exe'), '-I', '-B', '-c', probe], cwd=RUNTIME,
                    env={**os.environ, 'PATH': '', 'TESSDATA_PREFIX': 'unavailable'},
                    check=True, timeout=90)
-    return dict(version=version, source_sha256=digest, languages=['eng'], offline=True)
+    return dict(version=version, source_sha256=digest, model_sha256=model_digest, languages=['eng'], offline=True)
 
 
 def main():
