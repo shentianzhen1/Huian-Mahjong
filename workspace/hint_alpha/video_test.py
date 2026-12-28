@@ -485,6 +485,63 @@ def summarize_hand_rejections(rows):
     }
 
 
+def _completion_transitions(rows, public_rows):
+    """Offline hand deltas only. Neither a pass nor a legal action is inferred."""
+    def phase(row):
+        return (row.get("hint") or {}).get("phase") if row.get("display_allowed") is True else None
+
+    reviews = []
+    for i, after in enumerate(rows[:-1]):
+
+        if phase(after) != "PRE_DRAW" or phase(rows[i + 1]) != "PRE_DRAW":
+            continue
+        # Require two matching observations after the change. Allow up to two
+        # unreadable transition windows, never crossing a known boundary.
+        j = i - 1
+        while j >= 0 and i - j <= 2 and not phase(rows[j]):
+            j -= 1
+        if j < 0 or phase(rows[j]) != "POST_DRAW_COMPLETE":
+            continue
+        before = rows[j]
+        span = rows[j:i + 2]
+        snapshots = [row.get("snapshot") or {} for row in span]
+        first, last, check = snapshots[0], snapshots[-2], snapshots[-1]
+        boundaries = [row.get("gold_hand_boundary") or {} for row in public_rows[j:i + 2]]
+        if (any(b.get("reset_reason") == "sequential_hand" for b in boundaries[1:])
+                or len({b["confirmed_hand"] for b in boundaries if b.get("confirmed_hand") is not None}) > 1):
+            continue
+        if any(not s.get("hand_trusted") or not s.get("gold_trusted")
+               or not s.get("gold_tile") or not (s.get("meld_trusted") or [False])[0]
+               or not s.get("melds") or not s.get("own_hand") for s in (first, last, check)):
+            continue
+        if any(s.get(k) != first.get(k) for s in snapshots
+               for k in ("source_session", "stream_epoch")):
+            continue
+        if any(s.get("gold_tile") != first["gold_tile"] or s["melds"][0] != first["melds"][0]
+               for s in (last, check)):
+            continue
+        times = [s.get("timestamp_seconds") for s in (first, last, check)]
+        if not all(isinstance(t, (int, float)) and math.isfinite(t) for t in times):
+            continue
+        if not times[0] < times[1] < times[2] <= times[0] + 2:
+            continue
+        old, new = Counter(first["own_hand"]), Counter(last["own_hand"])
+        delta = list((old - new).elements())
+        if len(delta) != 1 or new - old or new != Counter(check["own_hand"]):
+            continue
+        from .current_snapshot_advisor import _structural_best_discards
+        try:
+            options = _structural_best_discards(tuple(first["own_hand"]),
+                gold_tile=first["gold_tile"], open_melds=len(first["melds"][0]))
+        except (ValueError, KeyError, TypeError, IndexError):
+            continue
+        reviews.append(dict(before_seconds=times[0], after_seconds=times[1],
+                            missing_tile=delta[0], structural_candidates=[o.discard for o in options],
+                            boundary_pending_seen=any(bool(row.get("hand_boundary_pending")) for row in span),
+                            action_confirmed=False, safe_for_executor=False))
+    return reviews
+
+
 def summarize_video_test(runtime_rows, public_rows, source):
     runtime_rows = list(runtime_rows)
     public_rows = list(public_rows)
@@ -558,6 +615,7 @@ def summarize_video_test(runtime_rows, public_rows, source):
             "trusted_gold_windows": trusted_gold_windows,
             "discard_windows": discard_windows,
             "structure_complete_windows": complete_windows,
+            "completion_hand_deltas": _completion_transitions(runtime_rows, public_rows),
             "complete_with_possible_action_pair": possible_pair_windows,
             "possible_action_labels": dict(possible_labels),
             "gold_tile_votes": dict(gold_counts.most_common()),
