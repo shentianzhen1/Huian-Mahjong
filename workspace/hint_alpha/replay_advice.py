@@ -1,4 +1,4 @@
-"""Read-only replay presentation. Do not infer actions or re-rank tied tiles."""
+"""Read-only replay presentation. Prioritize only accepted structural candidates."""
 from huian._legacy import env
 
 
@@ -11,6 +11,14 @@ def discard_text(row):
     options = hint.get("best_discards") or ()
     if not options or any(item.get("discard") not in env.CN for item in options):
         return ""
+    snapshot = row.get("snapshot") or {}
+    if (not hint.get("visible_remainders_used") and snapshot.get("hand_trusted")
+            and snapshot.get("gold_trusted")):
+        from .discard_priority import priority_text
+        ranked = priority_text(snapshot.get("own_hand"), snapshot.get("gold_tile"),
+                               snapshot.get("melds"), [(o["discard"], o.get("shanten")) for o in options])
+        if ranked:
+            return ranked
     names = "、".join(env.CN[item["discard"]] for item in options)
     shanten = options[0].get("shanten")
     same = all(item.get("shanten") == shanten for item in options)
