@@ -1,4 +1,5 @@
 """Check in the background. Require explicit consent before staging an update."""
+import hashlib
 import os
 from pathlib import Path
 import queue
@@ -8,15 +9,31 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from tkinter import ttk, messagebox
 
 from . import updater as core
+
+
+def release_label(root, build):
+    """Use only the current release footer, never a folder or historical PR."""
+    fallback = build.get("build") or "开发版"
+    try:
+        notes = (root / "TEST_RELEASE_NOTES.txt").read_bytes()
+        if hashlib.sha256(notes).hexdigest() != build.get("testing_release_notes_sha256"):
+            return fallback
+        footer = notes.decode("utf-8-sig").rstrip().splitlines()[-1]
+    except (OSError, UnicodeError, IndexError):
+        return fallback
+    match = re.fullmatch(r"发布版本 (PR[1-9][0-9]*)", footer)
+    return match.group(1) if match else fallback
 
 
 class UpdatePanel:
     def __init__(self, app, parent, build):
         self.app = app
         self.build = build
+        self.label = release_label(core.ROOT, build)
         self.button = ttk.Button(parent, text="检查更新", command=self.check)
         self.button.grid(row=0, column=9, padx=2)
         self.pending = None
@@ -55,7 +72,7 @@ class UpdatePanel:
             self.button.configure(state="normal", text="有新版本" if self.pending else "检查更新")
             if error:
                 if not quiet:
-                    reason = str(error) if isinstance(error, ValueError) else "请检查网络或文件权限后重试"
+                    reason = str(error) if isinstance(error, ValueError) else f"无法完成更新（{type(error).__name__}），请检查网络或文件权限。"
                     messagebox.showwarning("更新未完成", reason, parent=self.app)
             else:
                 done(value)
@@ -76,7 +93,8 @@ class UpdatePanel:
             return
 
         def read():
-            raw = core.fetch("index.json", 32768)
+            name = "index.json" if quiet else f"index.json?check={time.time_ns()}"
+            raw = core.fetch(name, 32768)
             return raw, core.release(raw, self.build)
 
         def show(result):
@@ -87,7 +105,7 @@ class UpdatePanel:
                 if not quiet:
                     self.offer()
             elif not quiet:
-                messagebox.showinfo("检查更新", "已是当前发布的最新版本\n" + self.build["build"], parent=self.app)
+                messagebox.showinfo("检查更新", "已是当前发布的最新版本\n" + self.label + "\n" + self.build["build"], parent=self.app)
 
         self.worker(read, show, quiet)
 
@@ -102,7 +120,7 @@ class UpdatePanel:
         raw, entry = self.pending
         if not self.idle():
             return
-        prompt = (f"当前  {self.build['build']}\n新版  {entry['build']}\n"
+        prompt = (f"当前  {self.label}  {self.build['build']}\n新版  {entry['build']}\n"
                   f"下载  {entry['size']/1024:.1f} KB\n\n{entry['notes']}\n\n"
                   "将关闭并重启软件。请先保存当前工作。\n立即下载并更新吗？")
         if not messagebox.askyesno("发现新版本", prompt, parent=self.app):
