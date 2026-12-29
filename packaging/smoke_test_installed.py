@@ -180,12 +180,19 @@ for size in ('960x600', '1320x820'):
     rows = [dict(display_allowed=True, source_seconds=[t],
                  hint=dict(allowed=True, phase="POST_DRAW",
                            best_discards=[dict(discard="M1", shanten=t)])) for t in (0, 1)]
-    window._show_replay_advice("", rows=rows)
+    from workspace.hint_alpha.replay_advice import ReplaySegments
+    history = ReplaySegments()
+    for row, color in zip(rows, ("red", "blue")):
+        history.observe(row, Image.new("RGB", (240, 120), color))
+    window._show_replay_advice("", rows=rows, history=history)
     window.update()
     visible_in_parent(window.replay_level)
     visible_in_parent(window.segment)
     assert window.replay_level.cget("text") == "打后　0 向听"
+    assert window.video_test_photo is not None
+    first_photo = window.video_test_photo
     window._select_segment(1)
+    assert window.video_test_photo is not first_photo and window.video_test_photo is not None
     assert window.replay_level.cget("text") == "打后　1 向听"
     window._show_replay_advice("等待")
     assert window.replay_level.cget("text") == "向听　—"
