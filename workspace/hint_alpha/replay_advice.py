@@ -2,6 +2,22 @@
 from huian._legacy import env
 
 
+def hand_status(snapshot, diagnostics):
+    """Keep raw detector counts distinct from the final multi-frame decision."""
+    tiles = snapshot.get("own_hand") or ()
+    boxes = diagnostics["hand_boxes"]
+    if not tiles and not boxes:
+        return "手牌未定位"
+    missing = sum(not tile or tile == "UNKNOWN" for tile in tiles)
+    if missing:
+        status = f"手牌未认出 {missing} 张"
+    elif tiles and snapshot.get("hand_trusted") is True:
+        status = f"手牌已确认 {len(tiles)} 张"
+    else:
+        status = "手牌待确认"
+    return f"{status} · 初识别 {diagnostics['hand_identities']}/{boxes}"
+
+
 def discard_text(row):
     hint = row.get("hint") or {}
     if (row.get("display_allowed") is not True or hint.get("allowed") is not True
