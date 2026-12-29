@@ -208,6 +208,8 @@ class HintAlphaApp(tk.Tk):
         self.video_test_photo = None
         self.video_timeline_heartbeat = tk.StringVar(value="录像复盘：等待开始")
         self._build()
+        from .update_ui import UpdatePanel
+        self.updates = UpdatePanel(self, self.selector.master, build)
         if demo:
             self.backend_name = "SYNTHETIC"
             self.capture_status.set("合成内测画面；不会连接真实游戏")
