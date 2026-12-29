@@ -23,7 +23,10 @@ class UpdatePanel:
         self.busy = False
         marker = os.environ.pop("HUIAN_READY", "")
         if re.fullmatch(r"huian-update-[a-z0-9_]{8}", marker):
-            app.after(1200, (core.ROOT.parent / marker / "ready").touch)
+            def confirm_start():
+                (core.ROOT.parent / marker / "ready").touch()
+                app.title("更新成功 · " + app.title())
+            app.after(1200, confirm_start)
             return
         if self.supported() and Path(sys.argv[0]).name == "launch.py":
             app.after(6000, lambda: self.check(quiet=True))
