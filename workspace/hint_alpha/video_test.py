@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 from huian.version import PROJECT_VERSION
 
-from .replay_smoke import _primary_advice_blocker, evaluate_burst, sha256, summarize_windows
+from .replay_smoke import ReplayPixelHashes, _primary_advice_blocker, evaluate_burst, sha256, summarize_windows
 from .runtime_pipeline import confirmed_public_hand_boundary, public_hand_boundary_pending
 
 
@@ -141,6 +141,28 @@ def _layout_probe(rows):
     return None
 
 
+class _RetryImage:
+    """Keep an owned OpenCV retrieval until the layout check needs RGB."""
+    def __init__(self, bgr, counts):
+        self.bgr, self.counts, self.image = bgr, counts, None
+        counts["retry_frames"] += 1
+
+    def rgb(self):
+        if self.image is None:
+            import cv2
+            from PIL import Image
+            self.image = Image.fromarray(cv2.cvtColor(self.bgr, cv2.COLOR_BGR2RGB))
+            self.bgr = None
+            self.counts["retry_converted"] += 1
+        return self.image
+
+
+def _rgb_sample(sample):
+    if isinstance(sample[2], _RetryImage):
+        return sample[0], sample[1], sample[2].rgb()
+    return sample
+
+
 def iter_video_samples(
     path,
     *,
@@ -152,6 +174,7 @@ def iter_video_samples(
     close_samples=None,
     recovery_requested=None,
     layout_requested=None,
+    retry_counts=None,
 ):
     """Yield source-frame samples from the original video without resizing."""
     import cv2
@@ -238,7 +261,9 @@ def iter_video_samples(
                 sample = (
                     index,
                     pts,
-                    Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)),
+                    (_RetryImage(frame, retry_counts)
+                     if retry_counts is not None and not regular and probe_offset is None
+                     else Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))),
                 )
                 if regular:
                     yield sample
@@ -856,7 +881,8 @@ def _recovery_burst(close, endpoint, previous, detector, session, cache, *, requ
             or times[-1] - previous > .4):
         return None
     expected = None
-    for frame, _, image in samples:
+    for sample in samples:
+        frame, _, image = _rgb_sample(sample)
         key = (session, frame)
         if key not in cache:
             cache[key] = detector(image, frame=frame, session=session)
@@ -870,7 +896,7 @@ def _recovery_burst(close, endpoint, previous, detector, session, cache, *, requ
                 or (expected is not None and counts != expected)):
             return None
         expected = counts
-    return samples
+    return tuple(map(_rgb_sample, samples))
 
 
 def _retry_layout(burst, nearby, session, detector, cache, close=()):
@@ -885,7 +911,7 @@ def _retry_layout(burst, nearby, session, detector, cache, close=()):
             return burst
 
     def signature(sample):
-        frame, _, image = sample
+        frame, _, image = _rgb_sample(sample)
         key = (session, frame)
         if key not in cache:
             cache[key] = detector(image, frame=frame, session=session)
@@ -902,13 +928,13 @@ def _retry_layout(burst, nearby, session, detector, cache, close=()):
     if all(signature(sample) == latest for sample in burst[:-1]):
         return burst
     if all(signature(sample) == latest for sample in nearby):
-        return retry
+        return tuple(map(_rgb_sample, retry))
     endpoint = burst[-1][0]
     if len(close) == 2 and [item[0] for item in close] == [endpoint - 2, endpoint - 1]:
         if ((nearby[-1] is close[0] or nearby[-1][1] < close[0][1])
                 and close[0][1] < close[1][1] < burst[-1][1]
                 and all(signature(sample) == latest for sample in close)):
-            return (*close, burst[-1])
+            return tuple(map(_rgb_sample, (*close, burst[-1])))
     return burst
 
 
@@ -1216,6 +1242,8 @@ def run_video_test(
     geometry_cache = {}
     gold_cache = {}
     replay_advice_kwargs = {}
+    pixel_hashes = ReplayPixelHashes()
+    retry_counts = Counter()
     if reference_packet is not None:
         from .runtime_pipeline import RuntimeAdvicePipeline
         from .live_snapshot_stability import LiveSnapshotStability
@@ -1300,7 +1328,7 @@ def run_video_test(
         duration_seconds=duration_seconds,
         sample_interval_seconds=sample_interval_seconds,
         stop_event=stop_event,
-        **({"retry_samples": nearby, "close_samples": close_samples,
+        **({"retry_counts": retry_counts, "retry_samples": nearby, "close_samples": close_samples,
             "recovery_requested": recovery_requested,
             "layout_requested": lambda: _layout_probe(runtime_rows)} if nearby is not None else {}),
     )
@@ -1481,6 +1509,7 @@ def run_video_test(
             session=session,
             dataset_root=dataset_root,
             reader=replay_runtime_reader,
+            pixel_hashes_for=pixel_hashes,
             **({**replay_advice_kwargs, "previous_captured": previous_captured} if reference_packet is not None else {}),
         )
         if intermediate:
@@ -1616,6 +1645,12 @@ def run_video_test(
     result["performance"] = {
         "clock": "wall_time_not_source_time",
         "total_elapsed_ms": round((time.perf_counter() - run_started) * 1000, 3),
+        "retry_frames": retry_counts["retry_frames"],
+        "retry_rgb_skipped": retry_counts["retry_frames"] - retry_counts["retry_converted"],
+        "pixel_hash_cache_hits": pixel_hashes.hits,
+        "pixel_hash_computations": pixel_hashes.misses,
+        "pixel_hash_ms": round(sum((r.get("timings_ms") or {}).get("pixel_hashing", 0)
+                                   for r in runtime_rows), 3),
         "runtime_total_ms": round(sum(row.get("elapsed_ms", 0.0) for row in runtime_rows), 3),
         "ocr_total_ms": round(sum(row.get("elapsed_ms", 0.0) for row in public_rows), 3),
         "ocr_calls": sum(row.get("sampled") is True for row in public_rows),

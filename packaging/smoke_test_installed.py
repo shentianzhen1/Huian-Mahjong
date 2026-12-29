@@ -111,7 +111,7 @@ phase_detector = TemplatePhaseDetector.from_project_evidence(site)
 assert sum(len(v) for v in phase_detector.templates.values()) == 6
 from workspace.hint_alpha import updater
 updater.verify(b"Huian updater self-test", bytes.fromhex(
-    "1980c7611732da326e61036536732cc844fe6a3b276e7965afc4b8e072d28dade75764b31994bb6085f47c371ffeb0fe6c425c85831e46597e561437be68be02"))
+    "d519c1e232c12e3d378a1341640a2f869a93d380d3462df8a10ed976ddc75197c6fe45e243e33f2ac034bc71d8c909878758178e3c5802f73d748b7a7f2f4c0e"))
 assert window.updates.button.cget("text") == "检查更新"
 with TemporaryDirectory(prefix="huian-update-", dir=root.parent) as pending:
     child = updater.restart_checked(root, Path(pending))
