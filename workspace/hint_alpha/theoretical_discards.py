@@ -1,5 +1,5 @@
 """Offline structural explanations; never estimates unseen remaining copies."""
-from workspace.ai import analyze_effective_tiles
+from .discard_priority import structural_efficiency
 
 
 def explain_theoretical_discards(row):
@@ -8,14 +8,12 @@ def explain_theoretical_discards(row):
     snapshot = row['snapshot']
     choices = []
     for candidate in row['hint']['best_discards']:
-        reduced = list(snapshot['own_hand'])
         discard = candidate['discard']
-        reduced.remove(discard)
-        analysis = analyze_effective_tiles(reduced, gold_tile=snapshot['gold_tile'],
-            open_melds=len(snapshot['melds'][0]), visible_tiles=(discard,))
+        _, types, _ = structural_efficiency(
+            tuple(sorted(snapshot['own_hand'])), snapshot['gold_tile'], len(snapshot['melds'][0]), discard)
         choices.append({'discard': discard,
-            'theoretical_effective_types': [item.tile for item in analysis.effective_tiles],
-            'theoretical_type_count': len(analysis.effective_tiles)})
+            'theoretical_effective_types': list(types),
+            'theoretical_type_count': len(types)})
     return {'candidates': choices, 'remaining_copies_unknown': True,
         'public_remainders_used': False, 'strategy_ranking': False,
         'scope': 'Structural possibilities excluding concealed copies and the proposed discard; unknown public and meld identities are not estimated.',
