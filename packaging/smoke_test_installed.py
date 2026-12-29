@@ -81,10 +81,16 @@ assert not unknown.display_allowed and not unknown.safe_for_executor
 app.OUTPUT = root / 'data/hint_alpha'
 window = live_app.LiveHintAlphaApp(demo=True, experimental_runtime_advisory=True)
 assert manifest['project_version'] in window.title()
-assert manifest['commit'][:8] in window.title()
+from workspace.hint_alpha.update_ui import release_label
+release = release_label(root, manifest)
+assert release.startswith("PR") and release[2:].isdigit()
+assert window.title().startswith(f"惠安麻将 · {release} · V{manifest['project_version']} · 只读内测")
+assert manifest['commit'][:8] in window.version_status.get()
+assert manifest['commit'][:8] not in window.title()
+assert release_label(root, dict(manifest, testing_release_notes_sha256="")) == manifest["build"]
 assert manifest['build'] in window.version_status.get()
 folder, label = app.program_location(root, manifest)
-assert label in window.title()
+assert label not in window.title() and label in window.version_status.get()
 assert str(folder) in window.version_status.get()
 if root.name.lower() == "current":
     assert folder == root.parent
