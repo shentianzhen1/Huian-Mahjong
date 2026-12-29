@@ -45,3 +45,26 @@ class ReplayAdviceTests(unittest.TestCase):
         self.assertEqual(advice_lines("等待牌面确认")[0], "向听　—")
         self.assertEqual(advice_lines("并列 中、发  |  打后 2 向听 · 理论进张 9 种  |  备选 一条"),
                          ("打后　2 向听", "并列 中、发\n理论进张 9 种\n备选 一条"))
+
+    def test_history_saves_first_picture_and_breaks_at_blocked_rows(self):
+        from workspace.hint_alpha.replay_advice import ReplaySegments
+        from io import BytesIO
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow not installed")
+        h = ReplaySegments()
+        red = Image.new("RGB", (320, 180), "red")
+        blue = Image.new("RGB", (320, 180), "blue")
+        h.observe(self.row, red)
+        h.observe(dict(self.row, source_seconds=[.8]), blue)
+        h.observe(dict(self.row, display_allowed=False), red)
+        h.observe(dict(self.row, source_seconds=[1.2]), blue)
+        self.assertEqual(h.windows, 3)
+        self.assertEqual([t for t,_ in h.entries()], ["0.40–0.80 秒", "1.20 秒"])
+        self.assertGreater(Image.open(BytesIO(h.previews[0])).getpixel((0,0))[0], 240)
+        self.assertGreater(Image.open(BytesIO(h.previews[1])).getpixel((0,0))[2], 240)
+        limited = ReplaySegments(budget=1)
+        limited.observe(self.row, red)
+        self.assertFalse(limited.previews)
+        self.assertEqual(len(limited.entries()), 1)
