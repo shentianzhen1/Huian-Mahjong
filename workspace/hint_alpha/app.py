@@ -1178,6 +1178,9 @@ class HintAlphaApp(tk.Tk):
                     options = "、".join(self._tile_label(t) for t in item['structural_candidates'])
                     review = (f"\n完成牌型后手牌变化 {len(deltas)} 次，末次 {item['after_seconds']:.1f} 秒"
                               f"少了{tile}（动作未确认） · 牌型候选 {options}")
+                if runtime.get("draw_recheck_windows"):
+                    review += (f"\n摸牌补采 {runtime['draw_recheck_windows']} 窗"
+                               f" · 其中 {runtime.get('draw_recheck_discard_windows', 0)} 窗有弃牌建议")
                 gaps = runtime.get("draw_gap_reviews") or []
                 if gaps:
                     gap = gaps[-1]
