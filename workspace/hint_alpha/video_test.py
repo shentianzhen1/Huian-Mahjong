@@ -699,11 +699,18 @@ def summarize_video_test(runtime_rows, public_rows, source):
     valid_public = 0
     public_errors = 0
     missing_ocr = 0
+    wall_samples = wall_confirmed = 0
     sampled_public = 0
     reused_public = 0
     for row in public_rows:
         if row.get("sampled"):
             sampled_public += 1
+            if row.get("read_scope") == "full_public":
+                wall_samples += 1
+                obs = row.get("observation") or {}
+                if (not row.get("error") and obs.get("remaining_tiles") is not None
+                        and not any(issue.startswith("remaining_") for issue in obs.get("issues") or ())):
+                    wall_confirmed += 1
         if row.get("reused"):
             reused_public += 1
         if row.get("error"):
@@ -748,6 +755,8 @@ def summarize_video_test(runtime_rows, public_rows, source):
         "public_state": {
             "windows": len(public_rows),
             "sampled_windows": sampled_public,
+            "wall_samples": wall_samples,
+            "wall_confirmed": wall_confirmed,
             "reused_windows": reused_public,
             "valid_windows": valid_public,
             "error_windows": public_errors,
