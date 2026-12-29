@@ -185,7 +185,7 @@ class HintAlphaApp(tk.Tk):
         self.video_test_duration = tk.StringVar(value="0")
         self.video_test_interval = tk.StringVar(value="AUTO")
         self.video_test_dense_sampling = tk.BooleanVar(value=False)
-        self.video_test_reference_trial = tk.BooleanVar(value=False)
+        self.video_test_reference_trial = tk.BooleanVar(value=self.experimental_hand_packet is not None)
         self.replay_gold_hand = tk.StringVar(value="1")
         self.replay_gold_tile = tk.StringVar(value="自动")
         self.replay_gold_choices = {self._display_tile(t): t for t in env.BASE_TILES}
@@ -1210,7 +1210,8 @@ class HintAlphaApp(tk.Tk):
                 engine = (result.get("runtime_environment") or {}).get("ocr_source", "未知")
                 self.video_test_public_status.set(
                     f"PublicState OCR（{engine}）："
-                    f"有效{public['valid_windows']}/{public['windows']}窗 | "
+                    f"全部字段有效 {public['valid_windows']}/{public['windows']} 窗 | "
+                    f"余牌确认 {public.get('wall_confirmed', 0)}/{public.get('wall_samples', 0)} 次（不含复用）\n"
                     f"局号票数={public['hand_number_votes'] or 'none'} | "
                     f"OCR错误窗={public['error_windows']}"
                     + (" · 未找到 OCR，请完整解压新版后启动" if public.get("missing_ocr_windows") else "")
