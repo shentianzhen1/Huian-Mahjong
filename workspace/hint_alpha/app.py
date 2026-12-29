@@ -21,7 +21,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from huian._legacy import env
-from .replay_advice import advice_history, current_advice
+from .replay_advice import advice_segments, current_advice, advice_lines
 from huian.rules import DEFAULT_RULE_SNAPSHOT
 from huian.version import PROJECT_VERSION
 from workspace.ai import CURRENT_AGENT_NAME, CURRENT_AGENT_VERSION
@@ -132,6 +132,7 @@ class HintAlphaApp(tk.Tk):
         self.reference_pack_status = tk.StringVar(value=reference_message)
         self.blocked_detail = tk.StringVar(value="等待采集画面。")
         self.hint_latency = tk.StringVar(value="本次提示耗时：暂无")
+        self.shanten_line = tk.StringVar(value="向听　—")
         self.simple_hint = tk.StringVar(value="等待画面")
         self.experimental_edge_seams = False
 
@@ -140,6 +141,7 @@ class HintAlphaApp(tk.Tk):
         # not infer new game actions or weaken any UNKNOWN gate.
         self.timeline_events = []
         self.timeline_seen = set()
+        self.last_hand_signature = None
         self.timeline_hand = None
         self.timeline_gold = None
         self.timeline_scores = None
@@ -258,6 +260,7 @@ class HintAlphaApp(tk.Tk):
         line.pack(fill="x")
         ttk.Label(line, text="向听与弃牌建议", style="HintTitle.TLabel").pack(side="left")
         ttk.Label(line, textvariable=self.hint_latency, style="HintMeta.TLabel").pack(side="right")
+        ttk.Label(panel, textvariable=self.shanten_line, style="Hint.TLabel").pack(anchor="w")
         label = self._wrapped_status(panel, self.simple_hint)
         label.configure(style="Hint.TLabel")
         label.pack(fill="x", pady=(4, 0))
@@ -528,8 +531,18 @@ class HintAlphaApp(tk.Tk):
 
         advice_box = ttk.LabelFrame(video_preview_frame, text="出牌建议 · 理论上限未扣河牌和副露")
         advice_box.pack(side="bottom", fill="x", pady=(5, 0))
+        top = ttk.Frame(advice_box)
+        top.pack(fill="x")
+        self.replay_level = ttk.Label(top, font=("", 13, "bold"), foreground="#103e75")
+        self.replay_level.pack(side="left", padx=8)
+        nav = self.replay_nav = ttk.Frame(top)
+        ttk.Button(nav, text="上一段", width=6, command=lambda: self._select_segment(-1)).pack(side="left")
+        self.segment = ttk.Combobox(nav, state="readonly", width=26)
+        self.segment.pack(side="left")
+        self.segment.bind("<<ComboboxSelected>>", lambda _: self._select_segment(0))
+        ttk.Button(nav, text="下一段", width=6, command=lambda: self._select_segment(1)).pack(side="left")
         self.replay_advice_text = tk.Text(
-            advice_box, height=4, width=30, wrap="char", state="disabled",
+            advice_box, height=3, width=30, wrap="char", state="disabled",
             background="#eef6ff", foreground="#103e75", font=("", 11, "bold"),
             padx=8, pady=5, relief="flat", spacing3=3,
         )
@@ -590,7 +603,34 @@ class HintAlphaApp(tk.Tk):
             "弃牌/吃/碰/杠需要 #69 公共区域证据，缺失时保持 UNKNOWN/PARTIAL。",
         ])
 
-    def _show_replay_advice(self, message):
+    def _select_segment(self, delta):
+        if not self.segment_lines:
+            return
+        index = (self.segment.current() + delta) % len(self.segment_lines)
+        self.segment.current(index)
+        self._write_advice(self.segment_lines[index])
+
+    def _show_replay_advice(self, message, rows=None):
+        if "replay_nav" not in self.__dict__:
+            return
+        self.replay_nav.pack_forget()
+        self.segment_lines = []
+        if rows:
+            _, entries = advice_segments(rows)
+            self.segment_lines = [entry[1] for entry in entries]
+            if entries:
+                self.segment.configure(values=[
+                    f"历史 {i}/{len(entries)}　{entry[0]}" for i, entry in enumerate(entries, 1)
+                ])
+                self.replay_nav.pack(side="right")
+                self.segment.current(0)
+                self._select_segment(0)
+                return
+        self._write_advice(message)
+
+    def _write_advice(self, message):
+        level, message = advice_lines(message)
+        self.replay_level.configure(text=level)
         box = self.__dict__.get("replay_advice_text")
         if box is None:
             return
@@ -636,6 +676,7 @@ class HintAlphaApp(tk.Tk):
     def _clear_timeline(self):
         self.timeline_events = []
         self.timeline_seen = set()
+        self.last_hand_signature = None
         self.timeline_hand = None
         self.timeline_gold = None
         self.timeline_scores = None
@@ -716,6 +757,7 @@ class HintAlphaApp(tk.Tk):
         self.ui_hand_number_ok = observation.hand_number is not None
 
         if observation.hand_number is not None and observation.hand_number != self.timeline_hand:
+            self.last_hand_signature = None
             self.timeline_hand = observation.hand_number
             self.timeline_gold = None
             self.ui_gold_tile = None
@@ -801,6 +843,11 @@ class HintAlphaApp(tk.Tk):
         else:
             self.turn_status.set(f"当前状态：{result.phase or result.status}")
 
+        if trusted_hand and source_label == "runtime":
+            signature = tuple(sorted(own_hand))
+            if signature != getattr(self, "last_hand_signature", None):
+                self.last_hand_signature = signature
+                self._append_timeline("self", f"我方手牌（{len(own_hand)}张）：" + self._display_tiles(own_hand))
         if source_label == "manual":
             self._append_timeline(
                 "self",
@@ -1163,7 +1210,7 @@ class HintAlphaApp(tk.Tk):
                     label = f"{used_reference['version']} · {used_reference['count']} 张"
                     status = self.video_test_auto_status.get()
                     self.video_test_auto_status.set(f"{status} · 素材 {label}")
-                self._show_replay_advice(advice_history(result.get("rows") or ()))
+                self._show_replay_advice("本次未生成弃牌候选，请查看右侧识别结果。", rows=result.get("rows"))
                 runtime = result["runtime"]
                 gold_votes = runtime.get("gold_tile_votes") or {}
                 missing_gold = runtime.get("missing_concealed_gold_candidate_windows") or {}
@@ -1251,13 +1298,18 @@ class HintAlphaApp(tk.Tk):
         elif "采集错误" in capture or "未收到首帧" in capture:
             message = "暂时无法获取画面。\n请停止后重新开始，或切换采集方式。"
         elif "BLOCKED" in text or "等待" in text:
-            message = "还不能给出建议，当前向听：未知。\n" + self.blocked_detail.get()
+            message = "还不能给出建议。\n" + self.blocked_detail.get()
         else:
             import re
             message = re.sub(r"\b(?:[MPS][1-9]|[ESWNRGB])\b",
                              lambda match: self._tile_label(match.group()), text)
             message = message.replace("向听提示：", "").replace("Executor OFF", "")
             message = message.replace("POST_DRAW", "摸牌后").replace("BLOCKED", "暂不可用")
+        if "BLOCKED" in text or "等待" in text:
+            level = "向听　—"
+        else:
+            level, message = advice_lines(message)
+        self.shanten_line.set(level)
         self.simple_hint.set(message)
 
     def open_assistant(self):
@@ -1266,9 +1318,10 @@ class HintAlphaApp(tk.Tk):
             return
         window = self.assistant_window = tk.Toplevel(self)
         window.title("惠安麻将 · 对局辅助")
-        window.geometry("460x300")
+        window.geometry("460x360")
         ttk.Label(window, text="实时向听与弃牌辅助", font=("", 16, "bold")).pack(anchor="w", padx=20, pady=20)
         ttk.Label(window, textvariable=self.hint_latency).pack(anchor="w", padx=20)
+        ttk.Label(window, textvariable=self.shanten_line, font=("", 15, "bold")).pack(anchor="w", padx=20)
         ttk.Label(window, textvariable=self.simple_hint, font=("", 13), wraplength=415).pack(
             anchor="w", fill="x", padx=20, pady=10)
         ttk.Button(window, text="人工录牌", command=self.open_manual_hand).pack(anchor="w", padx=20, pady=15)
