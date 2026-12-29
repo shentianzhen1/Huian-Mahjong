@@ -526,7 +526,7 @@ class HintAlphaApp(tk.Tk):
         video_body.add(video_preview_frame, weight=3)
         video_body.add(video_result_frame, weight=2)
 
-        advice_box = ttk.LabelFrame(video_preview_frame, text="出牌建议 · 同列候选不分先后")
+        advice_box = ttk.LabelFrame(video_preview_frame, text="出牌建议 · 理论上限未扣河牌和副露")
         advice_box.pack(side="bottom", fill="x", pady=(5, 0))
         self.replay_advice_text = tk.Text(
             advice_box, height=4, width=30, wrap="char", state="disabled",
@@ -2032,6 +2032,11 @@ class HintAlphaApp(tk.Tk):
         if getattr(advisory.hint, "phase", None) == "POST_DRAW_COMPLETE":
             from .video_test import completion_message
             return prefix + "向听提示：" + completion_message(action_pair, action_label)
+        if getattr(advisory.hint, "phase", None) == "POST_DRAW" and not action_pair:
+            from .discard_priority import live_priority
+            ranked = live_priority(advisory)
+            if ranked:
+                return prefix + "向听提示：" + ranked
         return prefix + HintAlphaApp._format_shanten_hint(advisory.hint)
 
     def _clear_pass_review(self, *_):
@@ -2236,13 +2241,16 @@ class HintAlphaApp(tk.Tk):
             promotion_blocked=result.allowed and not display_allowed))
         if draw_gap:
             self.blocked_detail.set("摸牌尚未确认，等待牌面稳定后重新识别。")
-        self.hint_latency.set(capture_to_hint_text(captured, time.monotonic(), displayed=display_allowed))
         action_pair = (display_allowed and result.phase == "POST_DRAW_COMPLETE"
                        and report.get("possible_action_pair") is True)
         action_label = report.get("possible_action_label") if action_pair else None
         message = self._format_runtime_advice(
             advisory, experimental=experimental, action_pair=action_pair,
             action_label=action_label, promoted=runtime_promoted_for_hint)
+        if display_allowed and result.phase == "POST_DRAW" and guard.stale(time.monotonic()):
+            self._expire_runtime_advice()
+            return
+        self.hint_latency.set(capture_to_hint_text(captured, time.monotonic(), displayed=display_allowed))
         self._show_live_hint(self._completion_review(
             snapshot, result, display_allowed and not report.get("central_action_overlay"),
             action_pair, action_label, message,
