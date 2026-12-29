@@ -773,6 +773,16 @@ def _window_diagnostics(runtime):
     }
 
 
+def _draw_recheck(row):
+    """Request fresh pixels only when the detached draw alone lacks an identity."""
+    snapshot = row.get("snapshot") or {}
+    return (not row.get("display_allowed") and not row.get("motion_recovery")
+            and not row.get("geometry_untrusted")
+            and (row.get("diagnostics") or {}).get("primary_advice_blocker") == "hand_identity"
+            and isolated_draw_gap(snapshot.get("own_hand"),
+                                  (row.get("identity_observations") or {}).get("components")))
+
+
 def _count_recheck(row):
     # A just-exposed meld may settle later than the concealed tiles.
     # Only request fresh pixels. Never infer a meld from the hand size.
@@ -1226,7 +1236,7 @@ def run_video_test(
     close_samples = deque(maxlen=2)
     nearby = deque(maxlen=2) if reference_packet is not None and retry_layout else None
     def recovery_requested():
-        if runtime_rows and _count_recheck(runtime_rows[-1]):
+        if runtime_rows and (_count_recheck(runtime_rows[-1]) or _draw_recheck(runtime_rows[-1])):
             return True
         return bool(runtime_rows and runtime_rows[-1].get('geometry_untrusted')
                     and 'layout_not_stable_across_frames' in (runtime_rows[-1].get('geometry_issues') or ()))
@@ -1412,6 +1422,8 @@ def run_video_test(
             runtime["motion_recovery"] = True
             if _count_recheck(runtime_rows[-1]):
                 runtime["count_recheck"] = True
+            elif _draw_recheck(runtime_rows[-1]):
+                runtime["draw_recheck"] = True
         if burst is not original_burst:
             runtime["layout_retry_original_frames"] = [s[0] for s in original_burst]
         previous_captured = burst[-1][1]
@@ -1494,6 +1506,11 @@ def run_video_test(
         )
     if nearby is not None:
         recovery = [row for row in runtime_rows if row.get("motion_recovery")]
+        draw_checks = [row for row in recovery if row.get("draw_recheck")]
+        result["runtime"]["draw_recheck_windows"] = len(draw_checks)
+        result["runtime"]["draw_recheck_discard_windows"] = sum(
+            row.get("display_allowed") is True and (row.get("hint") or {}).get("phase") == "POST_DRAW"
+            and bool(row["hint"].get("best_discards")) for row in draw_checks)
         source["motion_recovery_interval_seconds"] = sample_interval_seconds
         result["runtime"]["motion_recovery_windows"] = len(recovery)
         result["runtime"]["motion_recovery_advice_windows"] = sum(
