@@ -13,8 +13,8 @@ import time
 import zipfile
 
 ROOT = Path(sys.executable).resolve().parent.parent
-CHANNEL = "https://raw.githubusercontent.com/shentianzhen1/Huian-Mahjong/huian-updates-v1/"
-PUBLIC = bytes.fromhex("20b7fd252d79ceba7a53fa14e15e840bccf2c3f780d979dbb64e843c0a757b79")
+CHANNEL = "https://raw.githubusercontent.com/shentianzhen1/Huian-Mahjong/huian-updates-v2/"
+PUBLIC = bytes.fromhex("68b16b2370d51bc0700cbee52cab4cf87642b06f7eca58ed39120c51dc372c3a")
 LIMIT = 32 * 1024 * 1024
 INFO = "BUILD_INFO.json"
 
