@@ -86,11 +86,12 @@ class HintAlphaApp(tk.Tk):
         build_id = build.get("build")
         commit = build.get("commit") or ""
         from .updater import ROOT
+        from .update_ui import release_label
         self.program_folder, location = program_location(ROOT, build)
-        version_label = f"V{PROJECT_VERSION}"
+        version_label = f"{release_label(ROOT, build)} · V{PROJECT_VERSION}"
+        title = f"惠安麻将 · {version_label} · 只读内测"
         if build_id:
             version_label += f" · {build_id} · {commit[:8]}"
-        title = f"惠安麻将 【{location}】Hint Alpha {version_label} 内测"
         if experimental_runtime_advisory:
             title += " [UNPROMOTED Runtime]"
         self.title(title)
@@ -189,7 +190,7 @@ class HintAlphaApp(tk.Tk):
         self.evidence_status = tk.StringVar(value=f"证据目录：{OUTPUT}")
         self.version_status = tk.StringVar(
             value=(
-                f"程序目录 {self.program_folder} | Project {version_label} | OCR：{ocr_source()} | "
+                f"{version_label} | {location} | 程序目录 {self.program_folder} | OCR：{ocr_source()} | "
                 f"Agent {CURRENT_AGENT_NAME} {CURRENT_AGENT_VERSION} | "
                 f"Rules {DEFAULT_RULE_SNAPSHOT.label} | "
                 f"{DEFAULT_RULE_SNAPSHOT.fingerprint[:12]}"
