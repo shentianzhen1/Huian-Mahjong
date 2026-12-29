@@ -109,6 +109,10 @@ assert len(reference_resources['classifier'].extra_features) + reference_resourc
 from workspace.vision.capture_validator.auto_recorder import TemplatePhaseDetector
 phase_detector = TemplatePhaseDetector.from_project_evidence(site)
 assert sum(len(v) for v in phase_detector.templates.values()) == 6
+from workspace.hint_alpha import updater
+updater.verify(b"Huian updater self-test", bytes.fromhex(
+    "1980c7611732da326e61036536732cc844fe6a3b276e7965afc4b8e072d28dade75764b31994bb6085f47c371ffeb0fe6c425c85831e46597e561437be68be02"))
+assert window.updates.button.cget("text") == "检查更新"
 window.withdraw()
 window.update()
 window.open_assistant()
