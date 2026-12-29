@@ -22,7 +22,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from huian._legacy import env
-from .replay_advice import ReplaySegments, advice_segments, current_advice, advice_lines
+from .replay_advice import ReplaySegments, advice_segments, current_advice, advice_lines, hand_status
 from huian.rules import DEFAULT_RULE_SNAPSHOT
 from huian.version import PROJECT_VERSION
 from workspace.ai import CURRENT_AGENT_NAME, CURRENT_AGENT_VERSION
@@ -1200,9 +1200,7 @@ class HintAlphaApp(tk.Tk):
                 self.video_test_runtime_status.set(
                     f"Runtime Vision：窗口{payload['window_index']} | "
                     f"源视频={payload['source_seconds']:.1f}s | "
-                    f"{allowed} | 手牌框={diagnostics['hand_boxes']} | "
-                    f"已认={diagnostics['hand_identities']} | "
-                    f"未知={diagnostics['hand_unknown']} | 金={gold}\n"
+                    f"{allowed} | {hand_status(snapshot, diagnostics)} | 金={gold}\n"
                     + (runtime.get("completion_message") or format_replay_window_blocker(
                         blocker, runtime.get("geometry_issues") or ()))
                 )
