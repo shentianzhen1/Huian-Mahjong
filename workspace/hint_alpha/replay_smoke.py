@@ -187,8 +187,33 @@ def summarize_windows(rows):
             'blocked_hand_stage_windows': dict(hand_stages.most_common())}
 
 
+class ReplayPixelHashes:
+    """Bounded per-replay cache for overlapping immutable decoder samples."""
+    def __init__(self):
+        self.entries = {}
+        self.hits = self.misses = 0
+
+    def __call__(self, sample):
+        import weakref
+        frame, pts, image = sample
+        key = (frame, pts)
+        stored = self.entries.get(key)
+        if stored is not None and stored[0]() is image:
+            self.hits += 1
+            return stored[1]
+        self.misses += 1
+        value = hashlib.sha256(image.tobytes()).hexdigest()
+        try:
+            self.entries[key] = weakref.ref(image), value
+        except TypeError:
+            return value
+        if len(self.entries) > 12:
+            self.entries.pop(next(iter(self.entries)))
+        return value
+
+
 def evaluate_burst(samples, *, session, dataset_root, epoch=0, reader=None,
-                   pipeline=None, confirm_with_prior=False, previous_captured=None):
+                   pipeline=None, confirm_with_prior=False, previous_captured=None, pixel_hashes_for=None):
     """Samples are unique (frame index, source seconds, RGB image) captures."""
     ids = [item[0] for item in samples]
     times = [item[1] for item in samples]
@@ -230,7 +255,8 @@ def evaluate_burst(samples, *, session, dataset_root, epoch=0, reader=None,
     else:
         advisory = pipeline.evaluate(report, captured=times[-1], experimental=True)
     advisory_finished = time.perf_counter()
-    pixel_hashes = [hashlib.sha256(item[2].tobytes()).hexdigest() for item in samples]
+    pixel_hashes = ([pixel_hashes_for(item) for item in samples] if pixel_hashes_for is not None
+                    else [hashlib.sha256(item[2].tobytes()).hexdigest() for item in samples])
     hashing_finished = time.perf_counter()
     return {
         'frames': ids, 'source_seconds': times,
