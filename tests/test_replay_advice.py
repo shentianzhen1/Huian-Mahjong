@@ -3,6 +3,22 @@ from workspace.hint_alpha.replay_advice import current_advice, advice_history, d
 
 
 class ReplayAdviceTests(unittest.TestCase):
+    def test_hand_status_separates_raw_boxes_from_confirmed_hand(self):
+        from workspace.hint_alpha.replay_advice import hand_status
+        raw = dict(hand_identities=11, hand_boxes=17, hand_unknown=6)
+        snapshot = dict(hand_trusted=True, own_hand=["M1"] * 3 + ["P2"] * 3 +
+                        ["S3"] * 3 + ["M4"] * 3 + ["P5"] * 3 + ["S6"] * 2)
+        self.assertEqual(hand_status(snapshot, raw), "手牌已确认 17 张 · 初识别 11/17")
+        snapshot["hand_trusted"] = False
+        self.assertEqual(hand_status(snapshot, raw), "手牌待确认 · 初识别 11/17")
+        snapshot["own_hand"][0] = None
+        self.assertEqual(hand_status(snapshot, raw), "手牌未认出 1 张 · 初识别 11/17")
+        snapshot["own_hand"][1] = "UNKNOWN"
+        self.assertEqual(hand_status(snapshot, raw), "手牌未认出 2 张 · 初识别 11/17")
+        self.assertEqual(hand_status({}, raw), "手牌待确认 · 初识别 11/17")
+        self.assertEqual(hand_status({}, dict(hand_boxes=0, hand_identities=0)),
+                         "手牌未定位")
+
     def setUp(self):
         self.row = dict(display_allowed=True, source_seconds=[0.1, 0.4],
                         hint=dict(allowed=True, phase="POST_DRAW", best_discards=[
