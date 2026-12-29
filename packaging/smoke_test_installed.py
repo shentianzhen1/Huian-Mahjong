@@ -159,11 +159,25 @@ for size in ('960x600', '1320x820'):
     for control in window.selector.master.winfo_children() + window.live_options.winfo_children():
         visible_in_parent(control)
     visible_in_parent(window.live_advice_label)
+    assert window.shanten_line.get() == '打后　2 向听'
     assert window.live_advice_label.winfo_height() >= window.live_advice_label.winfo_reqheight()
     assert window.timeline_text.winfo_height() > 60
     window.notebook.select(window.video_test_tab)
     window.update()
     assert not window.live_options.winfo_ismapped()
+    rows = [dict(display_allowed=True, source_seconds=[t],
+                 hint=dict(allowed=True, phase="POST_DRAW",
+                           best_discards=[dict(discard="M1", shanten=t)])) for t in (0, 1)]
+    window._show_replay_advice("", rows=rows)
+    window.update()
+    visible_in_parent(window.replay_level)
+    visible_in_parent(window.segment)
+    assert window.replay_level.cget("text") == "打后　0 向听"
+    window._select_segment(1)
+    assert window.replay_level.cget("text") == "打后　1 向听"
+    window._show_replay_advice("等待")
+    assert window.replay_level.cget("text") == "向听　—"
+    assert not window.segment_lines
     for control in window.video_test_open_summary.master.winfo_children():
         visible_in_parent(control)
     assert window.video_test_canvas.winfo_width() > 300
