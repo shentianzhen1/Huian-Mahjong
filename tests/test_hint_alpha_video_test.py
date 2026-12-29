@@ -648,8 +648,6 @@ class HandGapTests(unittest.TestCase):
         self.assertEqual(len(episodes), 15)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class DrawGapReviewTests(unittest.TestCase):
@@ -704,3 +702,51 @@ class DrawGapReviewTests(unittest.TestCase):
         self.assertFalse(review["display_allowed"])
         hand[-1] = "S9"
         self.assertEqual(_draw_gap_reviews(rows, []), [])
+
+
+class ReplayWorkTests(unittest.TestCase):
+    def test_cache_only_same_capture_and_same_run(self):
+        from workspace.hint_alpha.replay_smoke import ReplayPixelHashes
+        import hashlib
+        hashes = ReplayPixelHashes()
+        class Pixels:
+            def __init__(self, data):
+                self.tobytes = unittest.mock.Mock(return_value=data)
+        first = Pixels(b"one")
+        other = Pixels(b"two")
+        self.assertEqual(hashes((1, .2, first)), hashlib.sha256(b"one").hexdigest())
+        hashes((1, .2, first))
+        self.assertEqual(first.tobytes.call_count, 1)
+        self.assertEqual(hashes((1, .2, other)), hashlib.sha256(b"two").hexdigest())
+        hashes((2, .4, first))
+        self.assertEqual((hashes.hits, hashes.misses), (1, 3))
+        ReplayPixelHashes()((2, .4, first))
+        self.assertEqual(first.tobytes.call_count, 3)
+
+    def test_unused_retry_skips_rgb_and_selected_retry_is_materialized(self):
+        from collections import Counter
+        from workspace.hint_alpha.video_test import _RetryImage, _retry_layout
+        from unittest.mock import Mock
+        import sys
+        cv = Mock()
+        cv.cvtColor.side_effect = lambda frame, code: frame
+        counts = Counter()
+        regular = ((0, 0, "A"), (12, .2, "B"), (24, .4, "C"))
+        near = ((18, .3, _RetryImage("D", counts)), (21, .35, _RetryImage("E", counts)))
+        def detect(image, frame, session):
+            self.assertIsInstance(image, str)
+            return SimpleNamespace(geometry_untrusted=False,
+                components=[SimpleNamespace(region_candidate="hand")])
+        self.assertEqual(_retry_layout(regular, near, "s", detect, {}), regular)
+        self.assertEqual(counts["retry_converted"], 0)
+        with patch.dict(sys.modules, {"cv2": cv, "PIL": SimpleNamespace(
+                Image=SimpleNamespace(fromarray=lambda a:a))}):
+            result = _retry_layout(regular, near, "s", detect,
+                {("s", 0): SimpleNamespace(geometry_untrusted=True)})
+        self.assertEqual(result, ((18,.3,"D"),(21,.35,"E"),regular[-1]))
+        self.assertEqual(counts["retry_converted"], 2)
+        self.assertEqual(cv.cvtColor.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
