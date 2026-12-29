@@ -46,7 +46,7 @@ def current_advice(row, seconds, blocker=""):
     return f"{seconds:.2f} 秒  |  {message}"
 
 
-def advice_history(rows):
+def advice_segments(rows):
     groups = []
     previous = None
     windows = 0
@@ -64,10 +64,42 @@ def advice_history(rows):
         else:
             groups.append([times[-1], times[-1], message])
         previous = key
+    return windows, [
+        (f"{start:.2f}–{end:.2f} 秒" if start != end else f"{start:.2f} 秒", message)
+        for start, end, message in groups
+    ]
+
+
+def advice_history(rows):
+    windows, groups = advice_segments(rows)
     if not groups:
         return "本次未生成弃牌候选，请查看右侧识别结果。"
     lines = [f"历史建议  ·  {windows} 个采样窗口，合并为 {len(groups)} 段  ·  按牌型计算"]
-    for start, end, message in groups:
-        stamp = f"{start:.2f}–{end:.2f}" if start != end else f"{start:.2f}"
-        lines.append(f"{stamp} 秒  |  {message}")
+    lines.extend(f"{stamp}  |  {message}" for stamp, message in groups)
     return "\n".join(lines)
+
+
+def advice_lines(message):
+    """Split presentation only. Never infer a level from an unknown state."""
+    import re
+    unknown = "向听　—"
+    if "BLOCKED" in message or "未知" in message:
+        return unknown, message
+    choices = re.findall(r"\(向听(\d+)(?=,|\))", message)
+    if choices:
+        if len(set(choices)) != 1:
+            return unknown, message
+        body = re.sub(r"\(向听\d+\)", "", message)
+        return "打后　" + choices[0] + " 向听", re.sub(r"\(向听\d+,", "(", body)
+    match = re.search(r"(打后|当前)?\s*(\d+)\s*向听", message)
+    if not match:
+        return unknown, message
+    phase = match[1] or ("打后" if "向听候选" in message else "当前")
+    before = message[:match.start()].rstrip(" ·|")
+    after = message[match.end():].lstrip(" ·|")
+    if before.endswith("秒"):
+        before += "  |"
+    body = " ".join(filter(None, (before, after)))
+    # Keep alternatives and efficiency details off the primary line.
+    body = re.sub(r"\s+(?:\|\s*)?(?=备选 |理论进张 )", "\n", body)
+    return f"{phase}　{match[2]} 向听", body.strip()

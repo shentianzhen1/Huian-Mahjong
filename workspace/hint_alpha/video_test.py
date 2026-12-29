@@ -349,9 +349,10 @@ class VideoTimelineAccumulator:
                 ))
 
         if snapshot.get("hand_trusted") and snapshot.get("own_hand"):
-            tiles = tuple(sorted(snapshot["own_hand"]))
-            if tiles != self.current_hand_tiles:
-                self.current_hand_tiles = tiles
+            tiles = tuple(snapshot["own_hand"])
+            signature = tuple(sorted(tiles))
+            if signature != self.current_hand_tiles:
+                self.current_hand_tiles = signature
                 created.append(self._emit(
                     timestamp,
                     "PLAYER_HAND_SNAPSHOT",
