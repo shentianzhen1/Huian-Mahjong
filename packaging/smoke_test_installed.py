@@ -83,6 +83,16 @@ window = live_app.LiveHintAlphaApp(demo=True, experimental_runtime_advisory=True
 assert manifest['project_version'] in window.title()
 assert manifest['commit'][:8] in window.title()
 assert manifest['build'] in window.version_status.get()
+folder, label = app.program_location(root, manifest)
+assert label in window.title()
+assert str(folder) in window.version_status.get()
+if root.name.lower() == "current":
+    assert folder == root.parent
+    assert app.program_location(root, dict(manifest, build="next"))[1] == label
+    assert app.program_location(root.parent / "other" / folder.name / "current", manifest)[1] != label
+with patch.object(app.os, "startfile") as opened:
+    window._open_program_folder()
+    opened.assert_called_once_with(folder)
 assert str(window.video_test_open_summary['state']) == 'disabled'
 assert window.public_reader.stop_on_score_majority
 assert window.runtime_advice_pipeline is not None

@@ -8,6 +8,7 @@ rather than guessed.
 import argparse
 from collections import deque
 from dataclasses import asdict, replace
+import hashlib
 import math
 import os
 import subprocess
@@ -65,6 +66,17 @@ OUTPUT = PROJECT_ROOT / "data" / "hint_alpha"
 PUBLIC_STATE_MAX_CAPTURE_AGE_SECONDS = 5.0
 
 
+def program_location(root, build):
+    """Distinguish copies even when both have the same build and folder name."""
+    if not build.get("build"):
+        return PROJECT_ROOT, "构建未知"
+    folder = root.resolve()
+    if folder.name.lower() == "current" and build.get("installation_layout") == "shared-data-current-v1":
+        folder = folder.parent
+    key = hashlib.sha256(os.fsencode(os.path.normcase(str(folder)))).hexdigest()[:8]
+    return folder, f"{folder.name[:20]} · 目录 {key}"
+
+
 class HintAlphaApp(tk.Tk):
     def __init__(self, demo=False, experimental_runtime_advisory=False):
         super().__init__()
@@ -73,10 +85,12 @@ class HintAlphaApp(tk.Tk):
         build = installed_build_info()
         build_id = build.get("build")
         commit = build.get("commit") or ""
-        version_label = f"PR207 · V{PROJECT_VERSION}"
+        from .updater import ROOT
+        self.program_folder, location = program_location(ROOT, build)
+        version_label = f"V{PROJECT_VERSION}"
         if build_id:
             version_label += f" · {build_id} · {commit[:8]}"
-        title = f"惠安麻将 Hint Alpha {version_label} 内测"
+        title = f"惠安麻将 【{location}】Hint Alpha {version_label} 内测"
         if experimental_runtime_advisory:
             title += " [UNPROMOTED Runtime]"
         self.title(title)
@@ -175,7 +189,7 @@ class HintAlphaApp(tk.Tk):
         self.evidence_status = tk.StringVar(value=f"证据目录：{OUTPUT}")
         self.version_status = tk.StringVar(
             value=(
-                f"Project {version_label} | OCR：{ocr_source()} | "
+                f"程序目录 {self.program_folder} | Project {version_label} | OCR：{ocr_source()} | "
                 f"Agent {CURRENT_AGENT_NAME} {CURRENT_AGENT_VERSION} | "
                 f"Rules {DEFAULT_RULE_SNAPSHOT.label} | "
                 f"{DEFAULT_RULE_SNAPSHOT.fingerprint[:12]}"
@@ -1376,7 +1390,18 @@ class HintAlphaApp(tk.Tk):
         ttk.Entry(report, state="readonly", textvariable=self.evidence_status, width=30).pack(
             fill="x", pady=(4, 10)
         )
-        ttk.Button(report, text="复制诊断摘要", command=self._copy_diagnostics).pack(anchor="w")
+        actions = ttk.Frame(report)
+        actions.pack(anchor="w")
+        ttk.Button(actions, text="复制诊断摘要", command=self._copy_diagnostics).pack(side="left")
+        ttk.Button(actions, text="打开程序目录", command=self._open_program_folder).pack(side="left", padx=4)
+
+    def _open_program_folder(self):
+        try:
+            if not self.program_folder.is_dir():
+                raise FileNotFoundError(str(self.program_folder))
+            os.startfile(self.program_folder)
+        except (AttributeError, OSError) as exc:
+            messagebox.showerror("无法打开程序目录", str(exc), parent=self)
 
     def _copy_diagnostics(self):
         summary = "\n".join(variable.get() for variable in (
