@@ -26,3 +26,22 @@ class ReplayAdviceTests(unittest.TestCase):
         history = advice_history([self.row, second, {}, second, changed])
         self.assertIn("4 个采样窗口，合并为 3 段", history)
         self.assertIn("0.40–0.80 秒", history)
+
+    def test_order_and_duplicates_without_round_number(self):
+        from workspace.hint_alpha.video_test import build_video_timeline
+        hand = ["S5", "M1", "G", "M1"]
+        rows = [dict(source_seconds=[i], snapshot=dict(hand_trusted=True, own_hand=h))
+                for i, h in enumerate((hand, sorted(hand), hand[:-1], hand))]
+        events = build_video_timeline(rows, [], {})["events"]
+        self.assertEqual([e["details"]["tiles"] for e in events], [hand, hand[:-1], hand])
+
+    def test_stable_shanten_row(self):
+        from workspace.hint_alpha.replay_advice import advice_lines, advice_segments
+        _, segments = advice_segments([self.row])
+        self.assertEqual(advice_lines(segments[0][1]), ("打后　0 向听", "可打 一条、中"))
+        self.assertEqual(advice_lines("试用 2向听 | 有效牌 中×1"), ("当前　2 向听", "试用 有效牌 中×1"))
+        self.assertEqual(advice_lines("可考虑 中(向听1,活2) 发(向听1,活1)")[0], "打后　1 向听")
+        self.assertEqual(advice_lines("可考虑 中(向听2) 发(向听1)")[0], "向听　—")
+        self.assertEqual(advice_lines("等待牌面确认")[0], "向听　—")
+        self.assertEqual(advice_lines("并列 中、发  |  打后 2 向听 · 理论进张 9 种  |  备选 一条"),
+                         ("打后　2 向听", "并列 中、发\n理论进张 9 种\n备选 一条"))
