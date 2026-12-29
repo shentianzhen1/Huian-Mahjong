@@ -21,6 +21,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from huian._legacy import env
+from .replay_advice import advice_history, current_advice
 from huian.rules import DEFAULT_RULE_SNAPSHOT
 from huian.version import PROJECT_VERSION
 from workspace.ai import CURRENT_AGENT_NAME, CURRENT_AGENT_VERSION
@@ -525,6 +526,18 @@ class HintAlphaApp(tk.Tk):
         video_body.add(video_preview_frame, weight=3)
         video_body.add(video_result_frame, weight=2)
 
+        advice_box = ttk.LabelFrame(video_preview_frame, text="出牌建议 · 同列候选不分先后")
+        advice_box.pack(side="bottom", fill="x", pady=(5, 0))
+        self.replay_advice_text = tk.Text(
+            advice_box, height=4, width=30, wrap="char", state="disabled",
+            background="#eef6ff", foreground="#103e75", font=("", 11, "bold"),
+            padx=8, pady=5, relief="flat", spacing3=3,
+        )
+        scroll = ttk.Scrollbar(advice_box, command=self.replay_advice_text.yview)
+        scroll.pack(side="right", fill="y")
+        self.replay_advice_text.configure(yscrollcommand=scroll.set)
+        self.replay_advice_text.pack(fill="x", expand=True)
+        self._show_replay_advice("开始复盘后，摸牌并确认手牌时显示弃牌候选。")
         self.video_test_canvas = tk.Canvas(
             video_preview_frame, width=380, height=210, background="#111827", highlightthickness=0
         )
@@ -576,6 +589,16 @@ class HintAlphaApp(tk.Tk):
             "当前流水先记录换局、开金、比分变化和可信手牌快照；",
             "弃牌/吃/碰/杠需要 #69 公共区域证据，缺失时保持 UNKNOWN/PARTIAL。",
         ])
+
+    def _show_replay_advice(self, message):
+        box = self.__dict__.get("replay_advice_text")
+        if box is None:
+            return
+        box.configure(state="normal")
+        box.delete("1.0", "end")
+        box.insert("end", message)
+        box.configure(state="disabled")
+        box.yview_moveto(0)
 
     def _set_video_timeline_lines(self, lines):
         if not hasattr(self, "video_timeline_text"):
@@ -812,6 +835,7 @@ class HintAlphaApp(tk.Tk):
         self.replay_gold_tile.set("自动")
         self.replay_gold_hand.set("1")
         self.video_test_path.set(path)
+        self._show_replay_advice("已选择录像，等待开始复盘")
         try:
             from .video_test import (
                 REPLAY_OCR_INTERVAL_SECONDS,
@@ -931,6 +955,7 @@ class HintAlphaApp(tk.Tk):
         self.video_test_running = True
         self.video_test_progress.set(0)
         self.video_test_runtime_status.set("Runtime Vision：正在读取原始录像……")
+        self._show_replay_advice("正在分析，等待牌面确认")
         self.video_test_public_status.set("PublicState OCR：正在读取原始录像……")
         self.video_test_summary_path = None
         self.video_test_open_summary.configure(state="disabled")
@@ -1084,6 +1109,10 @@ class HintAlphaApp(tk.Tk):
                 public = payload["public_state"]
                 diagnostics = runtime["diagnostics"]
                 blocker = diagnostics["primary_advice_blocker"]
+                self._show_replay_advice(current_advice(
+                    runtime, processed, format_replay_window_blocker(
+                        blocker, runtime.get("geometry_issues") or ())))
+
                 gold = self._display_tile(snapshot.get("gold_tile"))
                 allowed = "ACCEPT" if runtime.get("display_allowed") else "BLOCK"
                 self.video_test_runtime_status.set(
@@ -1134,6 +1163,7 @@ class HintAlphaApp(tk.Tk):
                     label = f"{used_reference['version']} · {used_reference['count']} 张"
                     status = self.video_test_auto_status.get()
                     self.video_test_auto_status.set(f"{status} · 素材 {label}")
+                self._show_replay_advice(advice_history(result.get("rows") or ()))
                 runtime = result["runtime"]
                 gold_votes = runtime.get("gold_tile_votes") or {}
                 missing_gold = runtime.get("missing_concealed_gold_candidate_windows") or {}
@@ -1197,6 +1227,7 @@ class HintAlphaApp(tk.Tk):
             elif kind == "error":
                 self.video_test_running = False
                 self.video_test_runtime_status.set("Runtime Vision：复盘失败")
+                self._show_replay_advice("复盘失败，请查看报告信息")
                 self.video_test_public_status.set("PublicState OCR：复盘失败")
                 self.video_test_report_status.set(f"报告：{item[1]}")
                 self.video_timeline_heartbeat.set("录像复盘：失败")
