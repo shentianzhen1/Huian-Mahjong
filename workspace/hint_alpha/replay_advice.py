@@ -46,28 +46,57 @@ def current_advice(row, seconds, blocker=""):
     return f"{seconds:.2f} 秒  |  {message}"
 
 
-def advice_segments(rows):
-    groups = []
-    previous = None
-    windows = 0
-    for row in rows:
+class ReplaySegments:
+    """One pass over every window, independent of the lossy UI progress queue."""
+    def __init__(self, budget=24 * 1024 * 1024):
+        self.groups = []
+        self.previous = None
+        self.windows = 0
+        self.previews = {}
+        self.remaining = budget
+
+    def observe(self, row, image=None):
         message = discard_text(row)
         times = row.get("source_seconds") or []
         if not message or not times:
-            previous = None
-            continue
-        windows += 1
+            self.previous = None
+            return
+        self.windows += 1
         snapshot = row.get("snapshot") or {}
         key = (message, snapshot.get("own_hand"), snapshot.get("gold_tile"), snapshot.get("melds"))
-        if key == previous:
-            groups[-1][1] = times[-1]
-        else:
-            groups.append([times[-1], times[-1], message])
-        previous = key
-    return windows, [
-        (f"{start:.2f}–{end:.2f} 秒" if start != end else f"{start:.2f} 秒", message)
-        for start, end, message in groups
-    ]
+        if key == self.previous:
+            self.groups[-1][1] = times[-1]
+            return
+        self.previous = key
+        index = len(self.groups)
+        self.groups.append([times[-1], times[-1], message])
+        if image is None or self.remaining <= 0:
+            return
+        from io import BytesIO
+        from PIL import Image, ImageOps
+        try:
+            thumb = ImageOps.contain(image, (1120, 540), Image.Resampling.BILINEAR)
+            buffer = BytesIO()
+            thumb.save(buffer, format="JPEG", quality=90, subsampling=0)
+            data = buffer.getvalue()
+        except (OSError, ValueError):
+            return
+        if len(data) <= self.remaining:
+            self.previews[index] = data
+            self.remaining -= len(data)
+
+    def entries(self):
+        return [
+            (f"{start:.2f}–{end:.2f} 秒" if start != end else f"{start:.2f} 秒", message)
+            for start, end, message in self.groups
+        ]
+
+
+def advice_segments(rows):
+    history = ReplaySegments()
+    for row in rows:
+        history.observe(row)
+    return history.windows, history.entries()
 
 
 def advice_history(rows):
