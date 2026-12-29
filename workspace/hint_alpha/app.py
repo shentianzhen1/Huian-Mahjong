@@ -35,7 +35,7 @@ from workspace.vision.capture_validator.backend import (
     windows,
 )
 from workspace.vision.capture_validator.media import FrameHealth
-from workspace.vision.tiles_v0_1.public_state_reader import PublicStateReader
+from workspace.vision.tiles_v0_1.live_ocr import live_public_reader
 from workspace.vision.tiles_v0_1.public_state_scores import OCRExecutableMissing
 
 from .runtime_pipeline import (
@@ -67,7 +67,7 @@ PUBLIC_STATE_MAX_CAPTURE_AGE_SECONDS = 5.0
 class HintAlphaApp(tk.Tk):
     def __init__(self, demo=False, experimental_runtime_advisory=False):
         super().__init__()
-        from .video_test import installed_build_info
+        from .video_test import installed_build_info, ocr_source
 
         build = installed_build_info()
         build_id = build.get("build")
@@ -97,9 +97,7 @@ class HintAlphaApp(tk.Tk):
 
         self.evidence = None
         self.auto_recorder = None
-        self.public_reader = PublicStateReader(
-            stop_on_score_majority=True, parallel_frames=True
-        )
+        self.public_reader = live_public_reader()
         self.public_previous = None
         self.public_view = None
         self.public_frames = deque(maxlen=3)
@@ -174,7 +172,7 @@ class HintAlphaApp(tk.Tk):
         self.evidence_status = tk.StringVar(value=f"证据目录：{OUTPUT}")
         self.version_status = tk.StringVar(
             value=(
-                f"Project {version_label} | "
+                f"Project {version_label} | OCR：{ocr_source()} | "
                 f"Agent {CURRENT_AGENT_NAME} {CURRENT_AGENT_VERSION} | "
                 f"Rules {DEFAULT_RULE_SNAPSHOT.label} | "
                 f"{DEFAULT_RULE_SNAPSHOT.fingerprint[:12]}"
@@ -1172,11 +1170,13 @@ class HintAlphaApp(tk.Tk):
                     + (f"\n待复核金标候选：{missing_gold_summary}" if missing_gold_summary else "")
                 )
                 public = result["public_state"]
+                engine = (result.get("runtime_environment") or {}).get("ocr_source", "未知")
                 self.video_test_public_status.set(
-                    "PublicState OCR："
+                    f"PublicState OCR（{engine}）："
                     f"有效{public['valid_windows']}/{public['windows']}窗 | "
                     f"局号票数={public['hand_number_votes'] or 'none'} | "
                     f"OCR错误窗={public['error_windows']}"
+                    + (" · 未找到 OCR，请完整解压新版后启动" if public.get("missing_ocr_windows") else "")
                 )
                 from .video_test import render_video_timeline
 
@@ -1342,6 +1342,7 @@ class HintAlphaApp(tk.Tk):
             hwnd, pid, _ = self.target
             geometry(hwnd, pid)
             self.backend_name = self.backend.get()
+            self.public_reader = live_public_reader()
             self.session = CaptureSession(hwnd, pid, self.backend_name)
             self.health = FrameHealth()
             self.last_received = time.monotonic()
@@ -1761,10 +1762,13 @@ class HintAlphaApp(tk.Tk):
         if errors:
             self.evidence_status.set("；".join(errors))
 
-    def _public_worker(self, images, previous, source, output_queue):
+    def _public_worker(self, images, previous, source, output_queue, reader=None):
         started = time.monotonic()
         try:
-            result = self.public_reader.read_window(
+            # Bind the reader to the session which supplied these frames.
+            if reader is None:
+                reader = self.public_reader
+            result = reader.read_window(
                 images, previous=previous, minimum_votes=2
             )
             payload = ("ok", result)
@@ -1790,7 +1794,7 @@ class HintAlphaApp(tk.Tk):
         images = tuple(image.copy() for image in self.public_frames)
         worker = threading.Thread(
             target=self._public_worker,
-            args=(images, self.public_previous, dict(self.source), self.public_result_queue),
+            args=(images, self.public_previous, dict(self.source), self.public_result_queue, self.public_reader),
             daemon=True,
         )
         worker.start()

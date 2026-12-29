@@ -659,6 +659,7 @@ def summarize_video_test(runtime_rows, public_rows, source):
     score_counts = Counter()
     valid_public = 0
     public_errors = 0
+    missing_ocr = 0
     sampled_public = 0
     reused_public = 0
     for row in public_rows:
@@ -668,6 +669,7 @@ def summarize_video_test(runtime_rows, public_rows, source):
             reused_public += 1
         if row.get("error"):
             public_errors += 1
+            missing_ocr += str(row["error"]).startswith("OCRExecutableMissing:")
             continue
         observation = row.get("observation") or {}
         if observation and not observation.get("issues"):
@@ -710,6 +712,7 @@ def summarize_video_test(runtime_rows, public_rows, source):
             "reused_windows": reused_public,
             "valid_windows": valid_public,
             "error_windows": public_errors,
+            "missing_ocr_windows": missing_ocr,
             "hand_number_votes": dict(hand_counts.most_common()),
             "score_pair_votes_top_bottom": dict(score_counts.most_common()),
             "hand_boundary_pause_intervals": hand_boundary_pause_intervals(public_rows),
@@ -726,6 +729,14 @@ def installed_build_info():
     return build if isinstance(build, dict) else {}
 
 
+def ocr_source():
+    import shutil
+    from workspace.vision.ocr_runtime import bundled_tesseract
+    if bundled_tesseract():
+        return "内置"
+    return "系统" if shutil.which("tesseract") else "未找到"
+
+
 def _runtime_environment():
     build = installed_build_info()
     return {
@@ -734,6 +745,8 @@ def _runtime_environment():
         "opencv": getattr(sys.modules.get("cv2"), "__version__", None),
         "project_version": PROJECT_VERSION,
         "installer_build": build.get("build"),
+        "ocr_source": ocr_source(),
+        "bundled_ocr_version": (build.get("bundled_ocr") or {}).get("version"),
         "installer_commit": build.get("commit"),
         "main_head_at_installer_build": build.get("main_head_at_build"),
         "bundled_reference_version": build.get("reference_pack_version"),
