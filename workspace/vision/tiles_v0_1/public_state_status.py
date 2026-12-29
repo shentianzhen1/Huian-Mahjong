@@ -170,24 +170,39 @@ class TesseractStatusReader:
     def read(self, image, profile=None):
         profile = profile or HuianPublicStateProfile()
         crops = profile.crops(image)
-        raw_remaining = self.backend(
-            prepare_status_crop(crops["remaining_tiles"])
-        )
-        remaining = parse_remaining_tiles(raw_remaining)
-        raw_remaining_fallback = None
-        remaining_mode = "primary"
-        if remaining is None:
-            raw_remaining_fallback = self.backend(
-                prepare_status_crop(
-                    _trim_remaining_right_edge(crops["remaining_tiles"])
-                )
+        from .wall_digits import yellow_digits
+
+        # Include the tops of tall numerals and both margins of the centered
+        # two/three-digit field. Hand and score crops remain independent.
+        left, top, right, bottom = profile.remaining_tiles.pixel_box(image.size)
+        pad = round(image.width * .007)
+        field = image.crop((left - pad, top - round(image.height * .012),
+                            right + round(image.width * .003), bottom))
+        direct = yellow_digits(field)
+        if direct is not None:
+            raw_remaining = direct
+            remaining = parse_remaining_tiles(direct)
+            remaining_mode = "yellow_digits" if remaining is not None else "invalid"
+            raw_remaining_fallback = None
+        else:
+            raw_remaining = self.backend(
+                prepare_status_crop(crops["remaining_tiles"])
             )
-            fallback = parse_remaining_tiles(raw_remaining_fallback)
-            if fallback is not None:
-                remaining = fallback
-                remaining_mode = "right_trim_fallback"
-            else:
-                remaining_mode = "invalid"
+            remaining = parse_remaining_tiles(raw_remaining)
+            raw_remaining_fallback = None
+            remaining_mode = "primary"
+            if remaining is None:
+                raw_remaining_fallback = self.backend(
+                    prepare_status_crop(
+                        _trim_remaining_right_edge(crops["remaining_tiles"])
+                    )
+                )
+                fallback = parse_remaining_tiles(raw_remaining_fallback)
+                if fallback is not None:
+                    remaining = fallback
+                    remaining_mode = "right_trim_fallback"
+                else:
+                    remaining_mode = "invalid"
 
         hand, raw_hand, raw_hand_fallback, hand_mode = self.read_hand_progress(image, profile)
         issues = []
