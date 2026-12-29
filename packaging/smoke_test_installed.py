@@ -113,6 +113,14 @@ from workspace.hint_alpha import updater
 updater.verify(b"Huian updater self-test", bytes.fromhex(
     "1980c7611732da326e61036536732cc844fe6a3b276e7965afc4b8e072d28dade75764b31994bb6085f47c371ffeb0fe6c425c85831e46597e561437be68be02"))
 assert window.updates.button.cget("text") == "检查更新"
+with TemporaryDirectory(prefix="huian-update-", dir=root.parent) as pending:
+    child = updater.restart_checked(root, Path(pending))
+    try:
+        assert child.poll() is None
+        assert (Path(pending) / "ready").is_file()
+    finally:
+        child.terminate()
+        child.wait(timeout=10)
 window.withdraw()
 window.update()
 window.open_assistant()
