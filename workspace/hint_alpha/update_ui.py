@@ -87,10 +87,12 @@ class UpdatePanel:
         if not self.supported():
             messagebox.showinfo("检查更新", "请使用安装版或完整解压的 Windows 免安装版。", parent=self.app)
             return
-        if self.pending:
-            if not quiet:
-                self.offer()
+        if quiet and self.pending:
             return
+
+        # A declined or previously discovered offer is not a fresh channel check.
+        # Discard it before a manual refresh, including when the request fails.
+        self.pending = None
 
         def read():
             name = "index.json" if quiet else f"index.json?check={time.time_ns()}"
@@ -105,6 +107,7 @@ class UpdatePanel:
                 if not quiet:
                     self.offer()
             elif not quiet:
+                self.button.configure(text="检查更新")
                 messagebox.showinfo("检查更新", "已是当前发布的最新版本\n" + self.label + "\n" + self.build["build"], parent=self.app)
 
         self.worker(read, show, quiet)
