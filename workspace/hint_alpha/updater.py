@@ -168,12 +168,12 @@ def launch(root, ready=None):
 
 def restart_checked(root, folder):
     ready = folder / "ready"
-    child = launch(root, ready.parent)
+    child = launch(root, folder)
     for _ in range(240):
         if child.poll() is not None:
             break
         if ready.is_file():
-            return
+            return child
         time.sleep(.25)
     if child.poll() is None:
         child.terminate()
@@ -182,7 +182,10 @@ def restart_checked(root, folder):
 
 
 def run_helper(folder, pid):
-    import shutil
+    if (folder.parent != ROOT.parent or folder.resolve() != folder
+            or not re.fullmatch(r"huian-update-[a-z0-9_]{8}", folder.name)
+            or not folder.is_dir() or (folder / "backup").exists() or (folder / "ready").exists()):
+        raise ValueError("无效的更新目录")
     from ctypes import wintypes
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenProcess.restype = wintypes.HANDLE
@@ -197,7 +200,15 @@ def run_helper(folder, pid):
     elif ctypes.get_last_error() != 87:
         return
     backup = folder / "backup"
+    lock = None
     try:
+        import msvcrt
+        lock = (ROOT.parent / ".huian-update.lock").open("a+b")
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            ctypes.windll.user32.MessageBoxW(None, "另一份更新正在进行中", "惠安麻将", 16)
+            return
         current = installed(ROOT)
         entry = release((folder / "index.json").read_bytes(), current)
         files = prepare(ROOT, current, entry, (folder / "patch.zip").read_bytes())
@@ -206,10 +217,9 @@ def run_helper(folder, pid):
         ctypes.windll.user32.MessageBoxW(None, f"更新未完成，请核对版本。{error}", "惠安麻将", 16)
         launch(ROOT)
     finally:
-        if not backup.exists():
-            shutil.rmtree(folder, ignore_errors=True)
-        else:
-            (folder / "patch.zip").unlink(missing_ok=True)
+        if lock is not None:
+            lock.close()
+        (folder / "patch.zip").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
