@@ -21,7 +21,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from huian._legacy import env
-from .replay_advice import advice_segments, current_advice, advice_lines
+from .replay_advice import ReplaySegments, advice_segments, current_advice, advice_lines
 from huian.rules import DEFAULT_RULE_SNAPSHOT
 from huian.version import PROJECT_VERSION
 from workspace.ai import CURRENT_AGENT_NAME, CURRENT_AGENT_VERSION
@@ -73,7 +73,7 @@ class HintAlphaApp(tk.Tk):
         build = installed_build_info()
         build_id = build.get("build")
         commit = build.get("commit") or ""
-        version_label = f"V{PROJECT_VERSION}"
+        version_label = f"PR207 · V{PROJECT_VERSION}"
         if build_id:
             version_label += f" · {build_id} · {commit[:8]}"
         title = f"惠安麻将 Hint Alpha {version_label} 内测"
@@ -611,14 +611,28 @@ class HintAlphaApp(tk.Tk):
         index = (self.segment.current() + delta) % len(self.segment_lines)
         self.segment.current(index)
         self._write_advice(self.segment_lines[index])
+        from io import BytesIO
+        data = self.segment_images.get(index)
+        if data:
+            with Image.open(BytesIO(data)) as image:
+                self._render_video_test_frame(image)
+        else:
+            self._clear_video_preview()
+            self.video_test_canvas.create_text(
+                12, 12, text="该段未缓存画面", fill="white", anchor="nw")
 
-    def _show_replay_advice(self, message, rows=None):
+    def _clear_video_preview(self):
+        self.video_test_canvas.delete("all")
+        self.video_test_photo = None
+
+    def _show_replay_advice(self, message, rows=None, history=None):
         if "replay_nav" not in self.__dict__:
             return
         self.replay_nav.pack_forget()
         self.segment_lines = []
-        if rows:
-            _, entries = advice_segments(rows)
+        self.segment_images = history.previews if history is not None else {}
+        if rows or history is not None:
+            entries = history.entries() if history is not None else advice_segments(rows)[1]
             self.segment_lines = [entry[1] for entry in entries]
             if entries:
                 self.segment.configure(values=[
@@ -884,6 +898,7 @@ class HintAlphaApp(tk.Tk):
         self.replay_gold_tile.set("自动")
         self.replay_gold_hand.set("1")
         self.video_test_path.set(path)
+        self._clear_video_preview()
         self._show_replay_advice("已选择录像，等待开始复盘")
         try:
             from .video_test import (
@@ -1004,6 +1019,7 @@ class HintAlphaApp(tk.Tk):
         self.video_test_running = True
         self.video_test_progress.set(0)
         self.video_test_runtime_status.set("Runtime Vision：正在读取原始录像……")
+        self._clear_video_preview()
         self._show_replay_advice("正在分析，等待牌面确认")
         self.video_test_public_status.set("PublicState OCR：正在读取原始录像……")
         self.video_test_summary_path = None
@@ -1069,7 +1085,10 @@ class HintAlphaApp(tk.Tk):
 
             selected_span = selected_end - start
 
+            history = ReplaySegments()
+
             def on_window(payload):
+                history.observe(payload["runtime"], payload.get("preview"))
                 progress = min(
                     100.0,
                     max(0.0, (payload["source_seconds"] - start) / selected_span * 100.0),
@@ -1099,20 +1118,19 @@ class HintAlphaApp(tk.Tk):
                 reference_packet=reference_packet,
                 **({"manual_gold_by_hand": manual_gold} if manual_gold else {}),
             )
-            emit(("done", result))
+            emit(("done", result, history))
         except Exception as exc:
             emit(("error", f"{type(exc).__name__}: {exc}"))
 
     def _render_video_test_frame(self, image):
         if image is None:
             return
-        preview = image.copy()
-        preview.thumbnail(
-            (
-                max(1, self.video_test_canvas.winfo_width()),
-                max(1, self.video_test_canvas.winfo_height()),
-            )
-        )
+        from PIL import ImageOps
+        size = (max(1, self.video_test_canvas.winfo_width()),
+                max(1, self.video_test_canvas.winfo_height()))
+        if min(size) < 4:
+            return
+        preview = ImageOps.contain(image, size, Image.Resampling.BILINEAR)
         self.video_test_photo = ImageTk.PhotoImage(preview)
         self.video_test_canvas.delete("all")
         self.video_test_canvas.create_image(
@@ -1212,7 +1230,8 @@ class HintAlphaApp(tk.Tk):
                     label = f"{used_reference['version']} · {used_reference['count']} 张"
                     status = self.video_test_auto_status.get()
                     self.video_test_auto_status.set(f"{status} · 素材 {label}")
-                self._show_replay_advice("本次未生成弃牌候选，请查看右侧识别结果。", rows=result.get("rows"))
+                self._show_replay_advice("本次未生成弃牌候选，请查看右侧识别结果。", rows=result.get("rows"),
+                                         history=item[2] if len(item) > 2 else None)
                 runtime = result["runtime"]
                 gold_votes = runtime.get("gold_tile_votes") or {}
                 missing_gold = runtime.get("missing_concealed_gold_candidate_windows") or {}
