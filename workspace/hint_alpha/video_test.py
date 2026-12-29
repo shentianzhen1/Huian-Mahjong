@@ -118,6 +118,29 @@ def probe_video(path):
     }
 
 
+class _LayoutTriplet(tuple):
+    """Three consecutive additional frames, outside the regular sampling clock."""
+
+
+def _layout_probe(rows):
+    """Use the last region only to request new pixels, never to infer tile identities."""
+    if not rows:
+        return None
+    last = rows[-1]
+    if last.get("motion_recovery") or not last.get("geometry_untrusted") or last.get("display_allowed"):
+        return None
+    diagnostics = last.get("geometry_frame_diagnostics") or ()
+    counts = (diagnostics[-1].get("region_counts") or {}) if diagnostics else {}
+    if not counts.get("hand") or counts.get("draw_visual") != 1:
+        return None
+    issues = last.get("geometry_issues") or ()
+    if set(issues) == {"layout_not_stable_across_frames"}:
+        return "early"
+    if set(issues) == {"no_trusted_frames"}:
+        return "late"
+    return None
+
+
 def iter_video_samples(
     path,
     *,
@@ -128,6 +151,7 @@ def iter_video_samples(
     retry_samples=None,
     close_samples=None,
     recovery_requested=None,
+    layout_requested=None,
 ):
     """Yield source-frame samples from the original video without resizing."""
     import cv2
@@ -176,6 +200,7 @@ def iter_video_samples(
                 return
             if not cap.grab():
                 raise VideoDecodeError(skipped, f"Video decoding stopped at frame {skipped} before selected start")
+        extra = deque(maxlen=3)
         index = start_frame
         while index < end_frame:
             if stop_event is not None and stop_event.is_set():
@@ -196,7 +221,16 @@ def iter_video_samples(
             if (close_samples is not None and stride >= 4 and recovery_requested is not None
                     and stride - offset % (2 * stride) in (1, 2) and recovery_requested()):
                 close = True
-            if regular or nearby or close:
+            # At most one extra triplet per two strides. A partial draw with
+            # no trusted frame gets more settling time than a changing layout.
+            probe_offset = None
+            if layout_requested is not None and stride >= 8:
+                phase = offset % (2 * stride)
+                for mode, end in (("early", round(stride / 2)), ("late", round(1.5 * stride))):
+                    if 0 <= end - phase <= 2 and layout_requested() == mode:
+                        probe_offset = end - phase
+                        break
+            if regular or nearby or close or probe_offset is not None:
                 ok, frame = cap.retrieve()
                 if not ok:
                     raise VideoDecodeError(index, f"Video frame {index} could not be retrieved")
@@ -215,6 +249,11 @@ def iter_video_samples(
                         retry_samples.append(sample)
                     if close:
                         close_samples.append(sample)
+                    if probe_offset is not None:
+                        extra.append(sample)
+                        if probe_offset == 0 and len(extra) == 3:
+                            yield _LayoutTriplet(extra)
+                            extra.clear()
             index += 1
     finally:
         cap.release()
@@ -794,7 +833,7 @@ def _count_recheck(row):
             == "concealed_hand_count")
 
 
-def _recovery_burst(close, endpoint, previous, detector, session, cache):
+def _recovery_burst(close, endpoint, previous, detector, session, cache, *, require_draw=False):
     """Check a fresh intermediate triplet without carrying advice across motion."""
     if len(close) != 2 or detector is None or previous is None:
         return None
@@ -816,6 +855,7 @@ def _recovery_burst(close, endpoint, previous, detector, session, cache):
         geometry = cache[key]
         counts = Counter(c.region_candidate for c in geometry.components)
         if (geometry.geometry_untrusted or counts['unknown'] or counts['draw_visual'] > 1
+                or (require_draw and counts['draw_visual'] != 1)
                 or counts['hand'] not in (4, 7, 10, 13, 16)
                 or (expected is not None and counts != expected)):
             return None
@@ -1236,6 +1276,9 @@ def run_video_test(
     close_samples = deque(maxlen=2)
     nearby = deque(maxlen=2) if reference_packet is not None and retry_layout else None
     def recovery_requested():
+        # A probe never cancels the regular midpoint confirmation.
+        if runtime_rows and runtime_rows[-1].get("layout_draw_recheck") == "early":
+            return True
         if runtime_rows and (_count_recheck(runtime_rows[-1]) or _draw_recheck(runtime_rows[-1])):
             return True
         return bool(runtime_rows and runtime_rows[-1].get('geometry_untrusted')
@@ -1248,7 +1291,8 @@ def run_video_test(
         sample_interval_seconds=sample_interval_seconds,
         stop_event=stop_event,
         **({"retry_samples": nearby, "close_samples": close_samples,
-            "recovery_requested": recovery_requested} if nearby is not None else {}),
+            "recovery_requested": recovery_requested,
+            "layout_requested": lambda: _layout_probe(runtime_rows)} if nearby is not None else {}),
     )
     while True:
         try:
@@ -1265,20 +1309,31 @@ def run_video_test(
                 "last_processed_seconds": previous_captured,
             }
             break
-        window.append(sample)
-        if len(window) < 3:
-            continue
-        candidate_windows += 1
-        intermediate = reference_packet is not None and candidate_windows % 2 == 0
-        if intermediate:
-            if nearby is None or not recovery_requested() or not runtime_resources:
+        layout_triplet = isinstance(sample, _LayoutTriplet)
+        if layout_triplet:
+            if not runtime_resources or not _layout_probe(runtime_rows):
                 continue
-            burst = _recovery_burst(close_samples, sample, previous_captured,
-                                    runtime_resources.get("geometry_detector"), session, geometry_cache)
+            burst = _recovery_burst(sample[:2], sample[-1], previous_captured,
+                                    runtime_resources.get("geometry_detector"), session, geometry_cache,
+                                    require_draw=True)
             if burst is None:
                 continue
+            intermediate = True
         else:
-            burst = tuple(window)
+            window.append(sample)
+            if len(window) < 3:
+                continue
+            candidate_windows += 1
+            intermediate = reference_packet is not None and candidate_windows % 2 == 0
+            if intermediate:
+                if nearby is None or not recovery_requested() or not runtime_resources:
+                    continue
+                burst = _recovery_burst(close_samples, sample, previous_captured,
+                                        runtime_resources.get("geometry_detector"), session, geometry_cache)
+                if burst is None:
+                    continue
+            else:
+                burst = tuple(window)
         current_seconds = burst[-1][1]
         # Retry fresh two-frame OCR during an unresolved hand transition.
         # Stable hands retain the normal interval; no reused OCR authorizes reset.
@@ -1420,7 +1475,9 @@ def run_video_test(
         )
         if intermediate:
             runtime["motion_recovery"] = True
-            if _count_recheck(runtime_rows[-1]):
+            if layout_triplet:
+                runtime["layout_draw_recheck"] = _layout_probe(runtime_rows)
+            elif _count_recheck(runtime_rows[-1]):
                 runtime["count_recheck"] = True
             elif _draw_recheck(runtime_rows[-1]):
                 runtime["draw_recheck"] = True
@@ -1506,6 +1563,11 @@ def run_video_test(
         )
     if nearby is not None:
         recovery = [row for row in runtime_rows if row.get("motion_recovery")]
+        layout_checks = [row for row in recovery if row.get("layout_draw_recheck")]
+        result["runtime"]["layout_draw_windows"] = len(layout_checks)
+        result["runtime"]["layout_draw_discard_windows"] = sum(
+            row.get("display_allowed") is True and (row.get("hint") or {}).get("phase") == "POST_DRAW"
+            and bool(row["hint"].get("best_discards")) for row in layout_checks)
         draw_checks = [row for row in recovery if row.get("draw_recheck")]
         result["runtime"]["draw_recheck_windows"] = len(draw_checks)
         result["runtime"]["draw_recheck_discard_windows"] = sum(
