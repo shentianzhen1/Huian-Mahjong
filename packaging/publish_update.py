@@ -2,7 +2,7 @@
 
 Run after the Windows installer workflow passes. Pass current artifact first,
 then all previous compatible installers, oldest first. Publish ONLY the output
-patch and index.json to huian-updates-v1, patch first. No delta if a full
+patch and index.json to huian-updates-v2, patch first. No delta if a full
 upgrade is necessary. Requires cryptography on the publisher only.
 """
 import argparse
