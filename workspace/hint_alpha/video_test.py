@@ -857,6 +857,28 @@ def _draw_recheck(row):
                                   (row.get("identity_observations") or {}).get("components")))
 
 
+def short_hand_gap(tiles, components, issues):
+    """Request fresh pixels for a visible meld and a separate, identified draw."""
+    if not tiles or len(tiles) not in (5, 8, 11, 14) or tiles[-1] in (None, "", "UNKNOWN"):
+        return False
+    if not {"live_hand_meld_waiting_confirmation", "hand_identity_unknown"}.intersection(issues or ()):
+        return False
+    regions = Counter(c.get("region_candidate") for c in components or ())
+    return (regions["meld"] >= 3 and regions["hand"] == len(tiles) - 1
+            and regions["draw_visual"] == 1 and not regions["unknown"])
+
+
+def _short_hand_recheck(row):
+    snapshot = row.get("snapshot") or {}
+    return (row.get("display_allowed") is False and not row.get("motion_recovery")
+            and row.get("geometry_untrusted") is False and snapshot.get("hand_trusted") is False
+            and snapshot.get("gold_trusted") is True
+            and (row.get("diagnostics") or {}).get("primary_advice_blocker") in ("stability", "hand_identity")
+            and short_hand_gap(snapshot.get("own_hand"),
+                               (row.get("identity_observations") or {}).get("components"),
+                               (row.get("hint") or {}).get("issues")))
+
+
 def _count_recheck(row):
     # A just-exposed meld may settle later than the concealed tiles.
     # Only request fresh pixels. Never infer a meld from the hand size.
@@ -1318,7 +1340,8 @@ def run_video_test(
         # A probe never cancels the regular midpoint confirmation.
         if runtime_rows and runtime_rows[-1].get("layout_draw_recheck") == "early":
             return True
-        if runtime_rows and (_count_recheck(runtime_rows[-1]) or _draw_recheck(runtime_rows[-1])):
+        if runtime_rows and (_count_recheck(runtime_rows[-1]) or _draw_recheck(runtime_rows[-1])
+                             or _short_hand_recheck(runtime_rows[-1])):
             return True
         return bool(runtime_rows and runtime_rows[-1].get('geometry_untrusted')
                     and 'layout_not_stable_across_frames' in (runtime_rows[-1].get('geometry_issues') or ()))
@@ -1368,7 +1391,8 @@ def run_video_test(
                 if nearby is None or not recovery_requested() or not runtime_resources:
                     continue
                 burst = _recovery_burst(close_samples, sample, previous_captured,
-                                        runtime_resources.get("geometry_detector"), session, geometry_cache)
+                                        runtime_resources.get("geometry_detector"), session, geometry_cache,
+                                        require_draw=_short_hand_recheck(runtime_rows[-1]))
                 if burst is None:
                     continue
             else:
@@ -1521,6 +1545,8 @@ def run_video_test(
                 runtime["count_recheck"] = True
             elif _draw_recheck(runtime_rows[-1]):
                 runtime["draw_recheck"] = True
+            elif _short_hand_recheck(runtime_rows[-1]):
+                runtime["short_hand_recheck"] = True
         if burst is not original_burst:
             runtime["layout_retry_original_frames"] = [s[0] for s in original_burst]
         previous_captured = burst[-1][1]
@@ -1608,6 +1634,11 @@ def run_video_test(
         result["runtime"]["layout_draw_discard_windows"] = sum(
             row.get("display_allowed") is True and (row.get("hint") or {}).get("phase") == "POST_DRAW"
             and bool(row["hint"].get("best_discards")) for row in layout_checks)
+        short_checks = [row for row in recovery if row.get("short_hand_recheck")]
+        result["runtime"]["short_hand_recheck_windows"] = len(short_checks)
+        result["runtime"]["short_hand_recheck_discard_windows"] = sum(
+            row.get("display_allowed") is True and (row.get("hint") or {}).get("phase") == "POST_DRAW"
+            and bool(row["hint"].get("best_discards")) for row in short_checks)
         draw_checks = [row for row in recovery if row.get("draw_recheck")]
         result["runtime"]["draw_recheck_windows"] = len(draw_checks)
         result["runtime"]["draw_recheck_discard_windows"] = sum(
