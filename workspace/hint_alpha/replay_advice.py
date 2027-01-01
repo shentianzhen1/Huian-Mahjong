@@ -148,3 +148,26 @@ def advice_lines(message):
     # Keep alternatives and efficiency details off the primary line.
     body = re.sub(r"\s+(?:\|\s*)?(?=备选 |理论进张 )", "\n", body)
     return f"{phase}　{match[2]} 向听", body.strip()
+
+
+def recommendation_parts(body):
+    """Separate an existing recommendation from its context without ranking ties."""
+    import re
+    first, _, rest = body.partition("\n")
+    match = re.search(r"(优先打|并列|可打|可考虑|候选：)\s*(.+)$", first)
+    if not match or "BLOCKED" in first or "未知" in first:
+        return "", body
+    label, tiles = match.groups()
+    tiles, _, note = tiles.partition("|")
+    prefix = first[:match.start()].rstrip(" ，·|")
+    title = {"优先打": "首推", "并列": "并列首推", "候选：": "候选"}.get(label, label)
+    details = [s for s in (rest.strip(), note.strip(), prefix) if s]
+    return f"{title}  {tiles.strip()}", "\n".join(details)
+
+
+def replay_preview(image, size):
+    """Resize only the UI preview. Preserve the original pixels used by Vision."""
+    from PIL import Image
+    scale = min(size[0] / image.width, size[1] / image.height)
+    target = tuple(max(1, round(n * scale)) for n in image.size)
+    return image.resize(target, Image.Resampling.BILINEAR, reducing_gap=1.5)
