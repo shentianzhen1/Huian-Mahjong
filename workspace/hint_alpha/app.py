@@ -54,6 +54,7 @@ from .user_guidance import (
     capture_to_hint_text,
     format_advice_blockers,
     format_replay_window_blocker,
+    format_replay_context,
     format_geometry_region_changes,
     runtime_timing_text,
 )
@@ -1285,6 +1286,7 @@ class HintAlphaApp(tk.Tk):
                     + format_advice_blockers(runtime.get('structural_blocker_windows'))
                     + format_geometry_region_changes(runtime.get('geometry_region_count_change_windows'))
                     + review
+                    + format_replay_context(runtime)
                     + (f"\n待复核金标候选：{missing_gold_summary}" if missing_gold_summary else "")
                 )
                 public = result["public_state"]
