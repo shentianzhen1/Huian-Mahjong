@@ -19,6 +19,27 @@ class ReplayAdviceTests(unittest.TestCase):
         self.assertEqual(hand_status({}, dict(hand_boxes=0, hand_identities=0)),
                          "手牌未定位")
 
+    def test_priority_first_keeps_ties_context_and_alternatives(self):
+        from workspace.hint_alpha.replay_advice import advice_lines, recommendation_parts
+        level, body = advice_lines("3.20 秒  |  并列 一筒、九条 | 打后 1 向听 · 理论进张 5 种 | 备选 中")
+        self.assertEqual(level, "打后　1 向听")
+        self.assertEqual(recommendation_parts(body),
+                         ("并列首推  一筒、九条", "理论进张 5 种\n备选 中\n3.20 秒"))
+        self.assertEqual(recommendation_parts("试用 优先打 中"), ("首推  中", "试用"))
+        self.assertEqual(recommendation_parts("可打 中、发"), ("可打  中、发", ""))
+        self.assertEqual(recommendation_parts("等待摸牌"), ("", "等待摸牌"))
+
+    def test_preview_fits_canvas_without_changing_source(self):
+        from workspace.hint_alpha.replay_advice import replay_preview
+        try:
+            from PIL import Image, ImageOps
+        except ImportError:
+            self.skipTest("Pillow unavailable")
+        image = Image.new("RGB", (1398, 645), "navy")
+        for size in ((480, 350), (800, 200), (1500, 800)):
+            self.assertEqual(replay_preview(image, size).size, ImageOps.contain(image, size).size)
+        self.assertEqual(image.size, (1398, 645))
+
     def setUp(self):
         self.row = dict(display_allowed=True, source_seconds=[0.1, 0.4],
                         hint=dict(allowed=True, phase="POST_DRAW", best_discards=[
