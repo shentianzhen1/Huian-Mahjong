@@ -2591,8 +2591,11 @@ class HintAlphaApp(tk.Tk):
         if generation != self.live_guard.generation:
             self._invalidate_advice("采集序列重置")
             self.live_guard.observe(sequence, captured)
-        self.public_frames.append(self.frame.copy())
-        self.runtime_frames.append((sequence, captured, self.frame.copy()))
+        # The queues only retain snapshots. Both schedulers copy before handing
+        # pixels to their workers, and the recorder only sees the original.
+        snapshot = self.frame.copy()
+        self.public_frames.append(snapshot)
+        self.runtime_frames.append((sequence, captured, snapshot))
         # The worker owns copies and can start while recording processes the frame.
         worker = self._schedule_runtime_read(captured)
         if worker is not None:
