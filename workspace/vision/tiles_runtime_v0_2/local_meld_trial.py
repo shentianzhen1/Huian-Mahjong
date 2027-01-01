@@ -220,6 +220,56 @@ def _reversed_short_row(frame, pixels, bright_boxes):
     return replace(checked, issues=(*checked.issues, 'trial_reversed_short_row'))
 
 
+def _flare_faces(frame, pixels):
+    """Inspect the lower faces when a bright animation bridges their upper edges."""
+    import numpy as np
+    from .dynamic_geometry import GeometryComponent, _lower_stats, _normalized
+
+    meld = sorted(c.pixel_bbox for c in frame.components if c.region_candidate == 'meld')
+    hand = sorted(c.pixel_bbox for c in frame.components if c.region_candidate == 'hand')
+    if (frame.geometry_untrusted or len(meld) != 3 or not hand
+            or any(c.region_candidate == 'unknown' for c in frame.components)):
+        return frame
+    w = median(b[2] for b in meld)
+    h = median(b[3] for b in meld)
+    bottom = median(b[1] + b[3] for b in meld)
+    left = max(b[0] + b[2] for b in meld)
+    right = hand[0][0]
+    if not (3.2 * w <= right - left <= 4.5 * w and
+            all(abs(y + height - bottom) <= .08 * h and abs(height - h) <= .15 * h
+                for _, y, _, height in meld)):
+        return frame
+    top = bottom - h
+    start = top + round(.15 * h)
+    if top < h // 3 or bottom + 1 >= pixels.shape[0]:
+        return frame
+    # A bright intrusion above the adjacent row is necessary. Never split a
+    # solid rectangle or derive a face count from the concealed hand length.
+    region = pixels[top - h // 3:bottom + 2, left:right]
+    bright = (region.max(axis=2) > 150).astype(np.uint8)
+    if not any(y == 0 and 2.5 * w <= width <= 3.5 * w
+               and abs(height - (bottom - top + h // 3)) <= .04 * h
+               for _, y, width, height, _ in _lower_stats(bright, 0)):
+        return frame
+    band = bright[start - top + h // 3:]
+    boxes = []
+    for x, y, width, height, area in _lower_stats(band, start):
+        if area < .12 * w * h:
+            continue
+        if not (y == start and abs(y + height - bottom) <= .04 * h
+                and .75 * w <= width <= 1.25 * w and area >= .45 * width * height):
+            return frame
+        boxes.append((left + int(x), int(y), int(width), int(height)))
+    boxes.sort()
+    if (len(boxes) != 3 or boxes[0][0] <= left or right - boxes[-1][0] - boxes[-1][2] < .35 * w
+            or any(not .75 * w <= b[0] - a[0] <= 1.25 * w for a, b in zip(boxes, boxes[1:]))):
+        return frame
+    additions = tuple(GeometryComponent(b, _normalized(b, pixels.shape[1], pixels.shape[0]),
+                                        'meld', .76, frame.frame, frame.session) for b in boxes)
+    return replace(frame, components=(*frame.components, *additions),
+                   issues=(*frame.issues, 'trial_meld_lower_faces'))
+
+
 def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True):
     import cv2
     import numpy as np
@@ -272,7 +322,7 @@ def detect_local_meld_trial(image, *, frame=None, session=None, edge_seams=True)
     if recovered is original and not short:
         recovered = _two_group_left(original, proposals)
     if recovered is original:
-        return _short_row(baseline, pixels=pixels) if short else baseline
+        return _short_row(baseline, pixels=pixels) if short else _flare_faces(baseline, pixels)
     additions = tuple(GeometryComponent(tuple(c['pixel_bbox']), tuple(c['normalized_bbox']),
                       'meld', .76, frame, session, False) for c in recovered[len(original):])
     result = replace(baseline, components=(*baseline.components, *additions))
