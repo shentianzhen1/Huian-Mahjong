@@ -507,6 +507,7 @@ def read_stable_frames(
     resources=None,
     geometry_cache=None,
     gold_cache=None,
+    immutable_rgb=False,
     identity_frame_id=None,
 ) -> dict:
     """Read one 3--5 frame burst and return conservative tile observations.
@@ -514,10 +515,10 @@ def read_stable_frames(
     Optional caches belong to a single replay with immutable source frame IDs
     and fixed classifier resources and threshold.
     """
-    # The live worker has already copied the capture. Both identity reads
-    # only inspect these pixels; crops and non-RGB conversions remain private.
-    live = isinstance(gold_cache, BurstGoldCache)
-    images = [image if live and isinstance(image, Image.Image) and image.mode == "RGB"
+    # Replay owns immutable decoder samples. Live workers own private snapshots.
+    # Keep other callers isolated, and always convert non-RGB inputs.
+    borrow = immutable_rgb is True or isinstance(gold_cache, BurstGoldCache)
+    images = [image if borrow and isinstance(image, Image.Image) and image.mode == "RGB"
               else image.convert("RGB") for image in images]
     if not 3 <= len(images) <= 5:
         raise ValueError("Runtime stability fusion requires 3 to 5 frames")
