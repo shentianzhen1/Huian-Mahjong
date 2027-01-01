@@ -73,3 +73,16 @@ def capture_to_hint_text(captured, updated, *, displayed):
     if not displayed or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (captured, updated)) or updated < captured:
         return '本次提示耗时：暂无'
     return f'本次提示耗时：{(updated-captured)*1000:.0f} 毫秒（采集到文字更新）'
+
+
+def format_replay_context(runtime):
+    """Context counts overlap the original totals and never reclassify them."""
+    lines = []
+    overlays = runtime.get("hand_identity_upper_overlay_windows", 0)
+    if overlays:
+        lines.append(f"手牌未确认中有 {overlays} 窗上方出现金色大图案，可能处于动画中")
+    checks = runtime.get("short_hand_recheck_windows", 0)
+    if checks:
+        advised = runtime.get("short_hand_recheck_discard_windows", 0)
+        lines.append(f"副露后手牌补采 {checks} 窗，其中 {advised} 窗有弃牌建议")
+    return "".join("\n" + line for line in lines)
