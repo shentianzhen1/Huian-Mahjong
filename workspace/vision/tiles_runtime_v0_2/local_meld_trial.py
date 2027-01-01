@@ -261,8 +261,24 @@ def _flare_faces(frame, pixels):
             return frame
         boxes.append((left + int(x), int(y), int(width), int(height)))
     boxes.sort()
-    if (len(boxes) != 3 or boxes[0][0] <= left or right - boxes[-1][0] - boxes[-1][2] < .35 * w
+    if len(boxes) != 3:
+        return frame
+    # A thin flare can reach left across the inter-meld gap. Retain only
+    # a leading edge supported by at least half the visible face height.
+    x, y, width, height = boxes[0]
+    face = band[:height, x - left:x - left + width]
+    supported = np.flatnonzero(face.sum(axis=0) * 2 >= height)
+    if not supported.size:
+        return frame
+    trim = int(supported[0])
+    boxes[0] = (x + trim, y, width - trim, height)
+    if (width - trim < .75 * w or boxes[0][0] <= left or right - boxes[-1][0] - boxes[-1][2] < .35 * w
             or any(not .75 * w <= b[0] - a[0] <= 1.25 * w for a, b in zip(boxes, boxes[1:]))):
+        return frame
+    # Require the same grouping as the public adapter before publishing boxes.
+    from .local_dark_meld_probe import complete_gap_groups
+    groups = complete_gap_groups([{"pixel_bbox": box} for box in (*meld, *boxes)])
+    if not groups or [len(group) for group in groups] != [3, 3]:
         return frame
     additions = tuple(GeometryComponent(b, _normalized(b, pixels.shape[1], pixels.shape[0]),
                                         'meld', .76, frame.frame, frame.session) for b in boxes)

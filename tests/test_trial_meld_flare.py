@@ -32,6 +32,25 @@ class FlareFacesTests(unittest.TestCase):
         self.assertIs(_flare_faces(result, self.image), result)
         np.testing.assert_array_equal(before, self.image)
 
+    def test_light_spill_does_not_join_the_two_melds(self):
+        from workspace.vision.runtime_public_adapter import player_meld_snapshot_from_runtime
+        self.image[60:65, 68:73] = 255
+        result = _flare_faces(self.frame, self.image)
+        self.assertEqual(result.components[-3].pixel_bbox[0], 72)
+        report = result.to_dict()
+        report.update(experimental_local_meld_geometry=True, concealed_tile_count=11,
+                      frames=[1], session="test")
+        for item in report["components"]:
+            item["normalized_bbox"] = [n / scale for n, scale in
+                                       zip(item["pixel_bbox"], (180, 100, 180, 100))]
+        snapshot = player_meld_snapshot_from_runtime(report, timestamp_seconds=1.0)
+        self.assertTrue(snapshot.trusted)
+        self.assertEqual([group.tiles for group in snapshot.groups], [(None,) * 3] * 2)
+
+    def test_ambiguous_group_boundary_keeps_original_frame(self):
+        self.image[50:80, 69:73] = 255
+        self.assertIs(_flare_faces(self.frame, self.image), self.frame)
+
     def test_incomplete_or_solid_bands_do_not_create_faces(self):
         for region in ((slice(52, 80), slice(94, 113)), (slice(35, 50), slice(None))):
             image = self.image.copy()
