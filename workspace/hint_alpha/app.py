@@ -2328,7 +2328,7 @@ class HintAlphaApp(tk.Tk):
         runtime_promoted_for_hint = report.get("safe_for_hint") is True
         display_allowed = advisory.display_allowed
         motion_retry = self.__dict__.get('runtime_motion_retry_active', False)
-        from .video_test import isolated_draw_gap
+        from .video_test import isolated_draw_gap, short_hand_gap
         draw_gap = (not display_allowed and not report.get("geometry_untrusted")
                     and not snapshot.hand_trusted
                     and isolated_draw_gap(snapshot.own_hand, report.get("components")))
@@ -2339,6 +2339,9 @@ class HintAlphaApp(tk.Tk):
                     retry_reason = 'layout'
             elif draw_gap:
                 retry_reason = "draw_identity"
+            elif (not snapshot.hand_trusted and snapshot.gold_trusted
+                  and short_hand_gap(snapshot.own_hand, report.get("components"), result.issues)):
+                retry_reason = "short_hand"
             elif snapshot.hand_trusted and 'concealed_hand_count_invalid' in result.issues:
                 # Use the replay priority order so a conflicting or unstable
                 # identity cannot request an early count check.
