@@ -1293,6 +1293,7 @@ def run_video_test(
             resources=runtime_resources,
             geometry_cache=geometry_cache,
             gold_cache=gold_cache,
+            immutable_rgb=True,
             identity_frame_id=identity_frame_id,
         )
 
