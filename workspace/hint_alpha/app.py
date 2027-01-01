@@ -22,7 +22,10 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from huian._legacy import env
-from .replay_advice import ReplaySegments, advice_segments, current_advice, advice_lines, hand_status
+from .replay_advice import (
+    ReplaySegments, advice_segments, current_advice, advice_lines, hand_status,
+    recommendation_parts, replay_preview,
+)
 from huian.rules import DEFAULT_RULE_SNAPSHOT
 from huian.version import PROJECT_VERSION
 from workspace.ai import CURRENT_AGENT_NAME, CURRENT_AGENT_VERSION
@@ -149,6 +152,7 @@ class HintAlphaApp(tk.Tk):
         self.blocked_detail = tk.StringVar(value="等待采集画面。")
         self.hint_latency = tk.StringVar(value="本次提示耗时：暂无")
         self.shanten_line = tk.StringVar(value="向听　—")
+        self.primary_hint = tk.StringVar(value="")
         self.simple_hint = tk.StringVar(value="等待画面")
         self.experimental_edge_seams = False
 
@@ -264,6 +268,8 @@ class HintAlphaApp(tk.Tk):
         style.configure("Hint.TFrame", background="#102b46")
         style.configure("Hint.TLabel", background="#102b46", foreground="#f4f9ff",
                         font=("Microsoft YaHei UI", 13, "bold"))
+        style.configure("PrimaryHint.TLabel", background="#102b46", foreground="#62e2cb",
+                        font=("Microsoft YaHei UI", 21, "bold"))
         style.configure("HintTitle.TLabel", background="#102b46", foreground="#62e2cb",
                         font=("Microsoft YaHei UI", 10, "bold"))
         style.configure("HintMeta.TLabel", background="#102b46", foreground="#bfd3e7")
@@ -274,14 +280,16 @@ class HintAlphaApp(tk.Tk):
     def _advice_banner(self, parent):
         panel = ttk.Frame(parent, style="Hint.TFrame", padding=(16, 10))
         panel.pack(fill="x", pady=(0, 10))
+        primary = self._wrapped_status(panel, self.primary_hint)
+        primary.configure(style="PrimaryHint.TLabel")
+        primary.pack(fill="x")
+        label = self._wrapped_status(panel, self.simple_hint)
+        label.configure(style="HintMeta.TLabel")
+        label.pack(fill="x", pady=(2, 4))
         line = ttk.Frame(panel, style="Hint.TFrame")
         line.pack(fill="x")
-        ttk.Label(line, text="向听与弃牌建议", style="HintTitle.TLabel").pack(side="left")
+        ttk.Label(line, textvariable=self.shanten_line, style="Hint.TLabel").pack(side="left")
         ttk.Label(line, textvariable=self.hint_latency, style="HintMeta.TLabel").pack(side="right")
-        ttk.Label(panel, textvariable=self.shanten_line, style="Hint.TLabel").pack(anchor="w")
-        label = self._wrapped_status(panel, self.simple_hint)
-        label.configure(style="Hint.TLabel")
-        label.pack(fill="x", pady=(4, 0))
         return label
 
     def _build(self):
@@ -439,6 +447,7 @@ class HintAlphaApp(tk.Tk):
                                 background="#111827", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda _: self.render())
+        self.canvas.bind("<Map>", lambda _: self.render())
         self._wrapped_status(preview, self.capture_status).pack(fill="x", pady=(6, 0))
 
         self.assistant_window = None
@@ -549,8 +558,12 @@ class HintAlphaApp(tk.Tk):
 
         advice_box = ttk.LabelFrame(video_preview_frame, text="出牌建议 · 理论上限未扣河牌和副露")
         advice_box.pack(side="bottom", fill="x", pady=(5, 0))
+        self.replay_primary = ttk.Label(advice_box, font=("Microsoft YaHei UI", 20, "bold"),
+                                        foreground="#075c56", wraplength=440)
+        self.replay_primary.pack(fill="x", padx=8)
+        self.replay_primary.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(1, e.width-4)))
         top = ttk.Frame(advice_box)
-        top.pack(fill="x")
+        top.pack(side="bottom", fill="x", pady=3)
         self.replay_level = ttk.Label(top, font=("", 13, "bold"), foreground="#103e75")
         self.replay_level.pack(side="left", padx=8)
         nav = self.replay_nav = ttk.Frame(top)
@@ -662,6 +675,9 @@ class HintAlphaApp(tk.Tk):
 
     def _write_advice(self, message):
         level, message = advice_lines(message)
+        if "replay_primary" in vars(self):
+            primary, message = recommendation_parts(message) if level.startswith("打后") else ("", message)
+            self.replay_primary.configure(text=primary)
         self.replay_level.configure(text=level)
         box = self.__dict__.get("replay_advice_text")
         if box is None:
@@ -1141,12 +1157,11 @@ class HintAlphaApp(tk.Tk):
     def _render_video_test_frame(self, image):
         if image is None:
             return
-        from PIL import ImageOps
         size = (max(1, self.video_test_canvas.winfo_width()),
                 max(1, self.video_test_canvas.winfo_height()))
         if min(size) < 4:
             return
-        preview = ImageOps.contain(image, size, Image.Resampling.BILINEAR)
+        preview = replay_preview(image, size)
         self.video_test_photo = ImageTk.PhotoImage(preview)
         self.video_test_canvas.delete("all")
         self.video_test_canvas.create_image(
@@ -1345,6 +1360,9 @@ class HintAlphaApp(tk.Tk):
             level = "向听　—"
         else:
             level, message = advice_lines(message)
+        if "primary_hint" in vars(self):
+            primary, message = recommendation_parts(message) if level.startswith("打后") else ("", message)
+            self.primary_hint.set(primary)
         self.shanten_line.set(level)
         self.simple_hint.set(message)
 
@@ -1354,12 +1372,13 @@ class HintAlphaApp(tk.Tk):
             return
         window = self.assistant_window = tk.Toplevel(self)
         window.title("惠安麻将 · 对局辅助")
-        window.geometry("460x360")
-        ttk.Label(window, text="实时向听与弃牌辅助", font=("", 16, "bold")).pack(anchor="w", padx=20, pady=20)
-        ttk.Label(window, textvariable=self.hint_latency).pack(anchor="w", padx=20)
+        window.geometry("460x390")
+        main = self._wrapped_status(window, self.primary_hint)
+        main.configure(font=("Microsoft YaHei UI", 21, "bold"), foreground="#075c56")
+        main.pack(anchor="w", fill="x", padx=20, pady=(14, 6))
+        self._wrapped_status(window, self.simple_hint).pack(anchor="w", fill="x", padx=20)
+        ttk.Label(window, textvariable=self.hint_latency).pack(anchor="w", padx=20, pady=6)
         ttk.Label(window, textvariable=self.shanten_line, font=("", 15, "bold")).pack(anchor="w", padx=20)
-        ttk.Label(window, textvariable=self.simple_hint, font=("", 13), wraplength=415).pack(
-            anchor="w", fill="x", padx=20, pady=10)
         ttk.Button(window, text="人工录牌", command=self.open_manual_hand).pack(anchor="w", padx=20, pady=15)
 
     @staticmethod
@@ -2661,7 +2680,9 @@ class HintAlphaApp(tk.Tk):
             messagebox.showerror("证据未保存", str(exc))
 
     def render(self):
-        if self.frame is None:
+        # The diagnostic canvas is hidden during normal play. Draw the latest
+        # frame on Map instead of copying and resizing every hidden capture.
+        if self.frame is None or not self.canvas.winfo_viewable():
             return
         image = self.frame.copy()
         image.thumbnail(
