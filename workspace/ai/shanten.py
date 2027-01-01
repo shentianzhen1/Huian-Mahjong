@@ -182,6 +182,15 @@ def _max_natural_used(counts, groups_needed):
         _segment_states(counts[27:34], False),
     )
 
+    return _combine_natural_states(segments, groups_needed, total_natural)
+
+
+@lru_cache(maxsize=4096)
+def _combine_natural_states(segments, groups_needed, total_natural):
+    """Reuse equivalent suit summaries across different draws and discards.
+
+    Segment states omit unused singles, so total_natural must remain in the key.
+    """
     combined = {(0, 0, 0)}
     for segment in segments:
         next_states = set()
