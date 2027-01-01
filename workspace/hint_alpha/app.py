@@ -2091,11 +2091,11 @@ class HintAlphaApp(tk.Tk):
                 if len(result.effective_tiles) > 8:
                     effective += " …"
                 return (
-                    f"向听提示：{result.shanten}向听 | "
+                    f"向听提示：{result.shanten}向听 | 摸牌后再推荐弃牌 | "
                     f"有效牌 {effective} | 公开剩余张数已启用"
                 )
             return (
-                f"向听提示：{result.shanten}向听 | "
+                f"向听提示：{result.shanten}向听 | 摸牌后再推荐弃牌 | "
                 "仅结构计算；公开牌未完全可信"
             )
 
@@ -2254,6 +2254,15 @@ class HintAlphaApp(tk.Tk):
                     "Runtime Vision：结果超时，已丢弃\n"
                     + runtime_timing_text(worker_seconds, age)
                 )
+                # A first late result has no previous hint for the expiry timer to clear.
+                # Never replace a newer live result or an active manual review.
+                if guard.last_result is None and not self.__dict__.get("manual_active", False):
+                    self.blocked_detail.set(
+                        f"识别超时，画面已过去 {age:.2f} 秒（上限 {guard.max_age:g} 秒）。"
+                        "已跳过，正在识别新画面。"
+                    )
+                    self.hint_latency.set(f"识别超时 · {age * 1000:.0f} 毫秒")
+                    self.hint_status.set("向听提示：BLOCKED（识别超时）")
                 if self.evidence:
                     self.evidence.mark(
                         "RUNTIME_RESULT_TOO_OLD",
