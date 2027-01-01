@@ -847,6 +847,26 @@ def _window_diagnostics(runtime):
     }
 
 
+def _upper_overlay_at_hand_gap(row, image):
+    """Annotate large warm-colour areas only. Never infer a win or change trust."""
+    if (row.get("display_allowed") is not False
+            or (row.get("diagnostics") or {}).get("primary_advice_blocker") != "hand_identity"):
+        return False
+    try:
+        from PIL import Image
+        if not isinstance(image, Image.Image):
+            return False
+        w, h = image.size
+        if w < 560 or abs(w / h - 2796 / 1290) > .04:
+            return False
+        box = (round(.30*w), round(.04*h), round(.70*w), round(.42*h))
+        grid = image.crop(box).convert("RGB").resize((100, 50), Image.Resampling.BOX)
+        pixels = grid.get_flattened_data() if hasattr(grid, "get_flattened_data") else grid.getdata()
+        return sum(r > 180 and r - b > 100 and 75 < g < r for r, g, b in pixels) >= 250
+    except (ImportError, OSError, ValueError):
+        return False
+
+
 def _draw_recheck(row):
     """Request fresh pixels only when the detached draw alone lacks an identity."""
     snapshot = row.get("snapshot") or {}
@@ -1588,6 +1608,8 @@ def run_video_test(
             runtime["possible_action_label"] = label
             runtime["completion_message"] = completion_message(pair, label)
         runtime["diagnostics"] = _window_diagnostics(runtime)
+        if _upper_overlay_at_hand_gap(runtime, burst[-1][2]):
+            runtime["diagnostics"]["upper_warm_overlay"] = True
         _record_gap(gap_episodes, runtime_rows, burst[-1][2], output_path)
         public_rows.append(public_row)
         timeline_started = time.perf_counter()
@@ -1621,6 +1643,8 @@ def run_video_test(
         raise ValueError("Selected range contains fewer than three sampled frames")
 
     result = summarize_video_test(runtime_rows, public_rows, source)
+    result["runtime"]["hand_identity_upper_overlay_windows"] = sum(
+        row["diagnostics"].get("upper_warm_overlay") is True for row in runtime_rows)
     result["runtime"]["hand_identity_episodes"] = gap_episodes
     result["runtime"]["hand_identity_windows_by_missing_tiles"] = _hand_identity_gaps(runtime_rows)
     if reference_packet is not None:
